@@ -1,0 +1,188 @@
+import type { FastifyInstance } from "fastify";
+import { describe, expect, it } from "vitest";
+import { readQr, sha256Base64, stripForHash } from "@autocomply/zatca";
+import type { Store } from "../src/store/types.js";
+import { makeApp, onboardTestEgs, signupBody, WEBHOOK_SECRET } from "./harness.js";
+
+type Ctx = Awaited<ReturnType<typeof makeApp>>;
+
+/**
+ * Behavioural API suite, run against every Store adapter.
+ * مجموعة اختبارات تكامل تُشغَّل على كل محوّلات التخزين.
+ */
+export function apiSuite(name: string, makeStore: () => Store) {
+  describe(`API (${name})`, () => {
+    const setup = async (clock?: () => Date) => {
+      const store = makeStore();
+      const ctx = await makeApp(store, clock);
+      return { store, ...ctx };
+    };
+    const signup = async (app: FastifyInstance, over: Record<string, unknown> = {}) => {
+      const body = signupBody(over);
+      const res = await app.inject({ method: "POST", url: "/v1/auth/signup", payload: body });
+      expect(res.statusCode).toBe(201);
+      return { ...(res.json() as { accessToken: string; refreshToken: string; tenantId: string }), body };
+    };
+    const auth = (t: string) => ({ authorization: `Bearer ${t}` });
+    const simplified = { profile: "simplified", lines: [{ name: "اشتراك", quantity: 1, unitPrice: "100.00" }] };
+
+    it("signs up, rejects duplicates, weak passwords and invalid VAT numbers", async () => {
+      const { app } = await setup();
+      const s = await signup(app);
+      const dup = await app.inject({ method: "POST", url: "/v1/auth/signup", payload: signupBody({ email: s.body.email }) });
+      expect(dup.statusCode).toBe(409);
+      const weak = await app.inject({ method: "POST", url: "/v1/auth/signup", payload: signupBody({ password: "short" }) });
+      expect(weak.statusCode).toBe(400);
+      const bad = signupBody();
+      (bad.company as { vatNumber: string }).vatNumber = "123";
+      expect((await app.inject({ method: "POST", url: "/v1/auth/signup", payload: bad })).statusCode).toBe(400);
+    });
+
+    it("logs in, rotates refresh tokens and detects reuse", async () => {
+      const { app } = await setup();
+      const s = await signup(app);
+      expect((await app.inject({ method: "POST", url: "/v1/auth/login", payload: { email: s.body.email, password: "wrong-password-123" } })).statusCode).toBe(401);
+      expect((await app.inject({ method: "POST", url: "/v1/auth/login", payload: { email: s.body.email, password: s.body.password } })).statusCode).toBe(200);
+      const r1 = await app.inject({ method: "POST", url: "/v1/auth/refresh", payload: { refreshToken: s.refreshToken } });
+      expect(r1.statusCode).toBe(200);
+      const newer = r1.json().refreshToken as string;
+      const reuse = await app.inject({ method: "POST", url: "/v1/auth/refresh", payload: { refreshToken: s.refreshToken } });
+      expect(reuse.statusCode).toBe(401);
+      // Reuse revoked the whole family, including the newer token.
+      expect((await app.inject({ method: "POST", url: "/v1/auth/refresh", payload: { refreshToken: newer } })).statusCode).toBe(401);
+    });
+
+    it("requires authentication and returns the profile", async () => {
+      const { app } = await setup();
+      expect((await app.inject({ method: "GET", url: "/v1/invoices" })).statusCode).toBe(401);
+      expect((await app.inject({ method: "GET", url: "/v1/invoices", headers: { authorization: "Bearer forged.token.value" } })).statusCode).toBe(401);
+      const s = await signup(app);
+      const me = await app.inject({ method: "GET", url: "/v1/auth/me", headers: auth(s.accessToken) });
+      expect(me.json()).toMatchObject({ role: "OWNER", subscription: { planId: "BASIC", status: "TRIALING" } });
+    });
+
+    it("refuses to issue before ZATCA onboarding", async () => {
+      const { app } = await setup();
+      const s = await signup(app);
+      const res = await app.inject({ method: "POST", url: "/v1/invoices", headers: auth(s.accessToken), payload: simplified });
+      expect(res.statusCode).toBe(409);
+      expect(res.json().error).toBe("EGS_NOT_ONBOARDED");
+    });
+
+    it("issues, signs, chains and reports simplified invoices", async () => {
+      const { app, store, submitter } = await setup();
+      const s = await signup(app);
+      await onboardTestEgs(store, s.tenantId);
+      const r1 = await app.inject({ method: "POST", url: "/v1/invoices", headers: auth(s.accessToken), payload: simplified });
+      expect(r1.statusCode).toBe(201);
+      const inv1 = r1.json();
+      expect(inv1).toMatchObject({ status: "REPORTED", icv: 1, totalExclVat: 10000, totalVat: 1500, totalInclVat: 11500 });
+      expect(readQr(inv1.qr)[4]).toBe("115.00");
+      const r2 = await app.inject({ method: "POST", url: "/v1/invoices", headers: auth(s.accessToken), payload: simplified });
+      const inv2 = r2.json();
+      expect(inv2.icv).toBe(2);
+      const xml2 = (await app.inject({ method: "GET", url: `/v1/invoices/${inv2.id}/xml`, headers: auth(s.accessToken) })).body;
+      expect(xml2).toContain(inv1.invoiceHash); // PIH chain
+      expect(sha256Base64(stripForHash(xml2))).toBe(inv2.invoiceHash);
+      expect(submitter.calls.map((c) => c.mode)).toEqual(["report", "report"]);
+      const list = await app.inject({ method: "GET", url: "/v1/invoices", headers: auth(s.accessToken) });
+      expect(list.json().items).toHaveLength(2);
+    });
+
+    it("validates standard invoices and clears them", async () => {
+      const { app, store, submitter } = await setup();
+      const s = await signup(app);
+      await onboardTestEgs(store, s.tenantId);
+      const noBuyer = await app.inject({ method: "POST", url: "/v1/invoices", headers: auth(s.accessToken), payload: { ...simplified, profile: "standard" } });
+      expect(noBuyer.statusCode).toBe(422);
+      const ok = await app.inject({
+        method: "POST", url: "/v1/invoices", headers: auth(s.accessToken),
+        payload: { ...simplified, profile: "standard", buyer: { registrationName: "شركة المشتري", vatNumber: "300000000000003", address: { street: "s", buildingNumber: "4321", citySubdivision: "d", city: "Jeddah", postalZone: "23456" } } },
+      });
+      expect(ok.statusCode).toBe(201);
+      expect(ok.json()).toMatchObject({ status: "CLEARED", customerName: "شركة المشتري" });
+      expect(submitter.calls.at(-1)?.mode).toBe("clear");
+    });
+
+    it("keeps invoices as PENDING_RETRY when ZATCA is down and REJECTED on validation errors", async () => {
+      const { app, store, submitter } = await setup();
+      const s = await signup(app);
+      await onboardTestEgs(store, s.tenantId);
+      submitter.fail = true;
+      expect((await app.inject({ method: "POST", url: "/v1/invoices", headers: auth(s.accessToken), payload: simplified })).json().status).toBe("PENDING_RETRY");
+      submitter.fail = false;
+      submitter.reject = true;
+      expect((await app.inject({ method: "POST", url: "/v1/invoices", headers: auth(s.accessToken), payload: simplified })).json().status).toBe("REJECTED");
+      const dash = (await app.inject({ method: "GET", url: "/v1/dashboard", headers: auth(s.accessToken) })).json();
+      expect(dash.stats).toMatchObject({ pendingRetry: 1, rejected: 1, invoicesThisMonth: 1 });
+      expect(dash.health.score).toBe(75);
+      expect(dash.deadlines.map((d: { kind: string }) => d.kind)).toEqual(["VAT_RETURN", "ZAKAT_RETURN"]);
+    });
+
+    it("isolates tenants", async () => {
+      const { app, store } = await setup();
+      const a = await signup(app);
+      const b = await signup(app);
+      await onboardTestEgs(store, a.tenantId);
+      const inv = (await app.inject({ method: "POST", url: "/v1/invoices", headers: auth(a.accessToken), payload: simplified })).json();
+      expect((await app.inject({ method: "GET", url: `/v1/invoices/${inv.id}`, headers: auth(b.accessToken) })).statusCode).toBe(404);
+      expect((await app.inject({ method: "GET", url: `/v1/invoices/${inv.id}/xml`, headers: auth(b.accessToken) })).statusCode).toBe(404);
+      expect((await app.inject({ method: "GET", url: "/v1/invoices", headers: auth(b.accessToken) })).json().items).toHaveLength(0);
+    });
+
+    it("creates payment links and applies authenticated, idempotent webhooks", async () => {
+      const { app, store } = await setup();
+      const s = await signup(app);
+      await onboardTestEgs(store, s.tenantId);
+      const inv = (await app.inject({ method: "POST", url: "/v1/invoices", headers: auth(s.accessToken), payload: simplified })).json();
+      const link = await app.inject({ method: "POST", url: `/v1/invoices/${inv.id}/payment-link`, headers: auth(s.accessToken) });
+      expect(link.json()).toEqual({ url: "https://checkout.moyasar.test/1", amount: 11500 });
+      const hook = (secret: string, id = "pay_1") => JSON.stringify({ secret_token: secret, data: { id, amount: 11500, status: "paid", metadata: { reference: `inv:${s.tenantId}:${inv.id}` } } });
+      const post = (payload: string) => app.inject({ method: "POST", url: "/v1/webhooks/payments", headers: { "content-type": "application/json" }, payload });
+      expect((await post(hook("wrong-secret-0000000"))).statusCode).toBe(401);
+      expect((await post(hook(WEBHOOK_SECRET))).json()).toEqual({ ok: true });
+      expect((await post(hook(WEBHOOK_SECRET))).json()).toEqual({ duplicate: true });
+      const after = (await app.inject({ method: "GET", url: `/v1/invoices/${inv.id}`, headers: auth(s.accessToken) })).json();
+      expect(after.amountPaid).toBe(11500);
+      expect((await app.inject({ method: "POST", url: `/v1/invoices/${inv.id}/payment-link`, headers: auth(s.accessToken) })).statusCode).toBe(409);
+    });
+
+    it("activates subscriptions only for the exact plan price", async () => {
+      const { app } = await setup();
+      const s = await signup(app);
+      const post = (amount: number, id: string) => app.inject({
+        method: "POST", url: "/v1/webhooks/payments", headers: { "content-type": "application/json" },
+        payload: JSON.stringify({ secret_token: WEBHOOK_SECRET, data: { id, amount, status: "paid", metadata: { reference: `sub:${s.tenantId}:PROFESSIONAL` } } }),
+      });
+      expect((await post(100, "p_low")).json()).toMatchObject({ ignored: true, reason: "amount_mismatch" });
+      expect((await post(114885, "p_ok")).json()).toEqual({ ok: true });
+      const me = (await app.inject({ method: "GET", url: "/v1/auth/me", headers: auth(s.accessToken) })).json();
+      expect(me.subscription).toMatchObject({ planId: "PROFESSIONAL", status: "ACTIVE" });
+    });
+
+    it("blocks issuance after the trial expires", async () => {
+      let now = new Date();
+      const { app, store } = await setup(() => now);
+      const s = await signup(app);
+      await onboardTestEgs(store, s.tenantId);
+      now = new Date(now.getTime() + 15 * 86_400_000);
+      const res = await app.inject({ method: "POST", url: "/v1/invoices", headers: auth(s.accessToken), payload: simplified });
+      expect([401, 402]).toContain(res.statusCode); // token may also have expired
+    });
+
+    it("sets security headers and rejects malformed JSON", async () => {
+      const { app } = await setup();
+      const res = await app.inject({ method: "POST", url: "/v1/auth/login", headers: { "content-type": "application/json" }, payload: "{bad" });
+      expect(res.statusCode).toBe(400);
+      expect(res.headers["x-content-type-options"]).toBe("nosniff");
+      expect(res.headers["strict-transport-security"]).toBeDefined();
+    });
+
+    it("computes GOSI via the tools endpoint", async () => {
+      const { app } = await setup();
+      const s = await signup(app);
+      const res = await app.inject({ method: "POST", url: "/v1/tools/gosi", headers: auth(s.accessToken), payload: { nationality: "SAUDI", basicWage: "8000", housingAllowance: "2000" } });
+      expect(res.json()).toMatchObject({ employerTotal: 117500, employeeTotal: 97500 });
+    });
+  });
+}

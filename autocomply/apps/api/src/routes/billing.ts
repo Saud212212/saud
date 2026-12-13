@@ -1,0 +1,69 @@
+import type { FastifyPluginAsync } from "fastify";
+import { z } from "zod";
+import { PLAN_IDS, PLANS, priceWithVat, type PlanId } from "@autocomply/auth";
+import { platformFee, WebhookAuthError } from "@autocomply/payments";
+import type { AppContext } from "../app.js";
+
+const BILLING_PERIOD_MS = 30 * 86_400_000;
+
+/**
+ * Plans, subscription checkout and the payment-provider webhook.
+ * الخطط والاشتراك وإشعارات بوابة الدفع.
+ */
+export const billingRoutes = (ctx: AppContext): FastifyPluginAsync => async (app) => {
+  app.get("/billing/plans", async () =>
+    PLAN_IDS.map((id) => {
+      const p = PLANS[id];
+      return { id, nameAr: p.nameAr, nameEn: p.nameEn, monthlyPrice: p.monthlyPrice, monthlyPriceWithVat: priceWithVat(id), maxEmployees: p.maxEmployees, maxInvoicesPerMonth: p.maxInvoicesPerMonth, features: [...p.features] };
+    }),
+  );
+
+  app.post("/billing/checkout", { preHandler: ctx.requires("billing:manage") }, async (req) => {
+    const { plan } = z.object({ plan: z.enum(PLAN_IDS) }).parse(req.body);
+    const a = req.auth!;
+    const session = await ctx.payments.createCheckout({
+      amount: priceWithVat(plan), currency: "SAR", description: `AutoComply ${PLANS[plan].nameEn} — monthly`,
+      reference: `sub:${a.tenantId}:${plan}`, callbackUrl: `${ctx.publicAppUrl}/billing?status=done`,
+    });
+    await ctx.store.appendAudit(a.tenantId, { actorUserId: a.userId, action: "billing.checkout", entity: "subscription", entityId: null, ip: req.ip, metadata: { plan } });
+    return { url: session.url };
+  });
+
+  app.post("/webhooks/payments", { config: { rateLimit: { max: 600, timeWindow: "1 minute" } } }, async (req, reply) => {
+    let event;
+    try {
+      event = ctx.payments.parseWebhook(req.rawBody ?? "", req.headers as Record<string, string | undefined>);
+    } catch (e) {
+      if (e instanceof WebhookAuthError) return reply.status(401).send({ error: "UNAUTHORIZED" });
+      throw e;
+    }
+    if (event.status !== "PAID" || !event.reference) return reply.status(202).send({ ignored: true });
+    if (!(await ctx.store.claimWebhookEvent(`${event.providerPaymentId}:${event.status}`, ctx.payments.name))) return { duplicate: true };
+
+    const [kind, tenantId, target] = event.reference.split(":");
+    if (!tenantId || !target || !/^[0-9a-f-]{36}$/i.test(tenantId)) return reply.status(202).send({ ignored: true });
+
+    if (kind === "sub") {
+      const plan = target as PlanId;
+      // Never trust the amount implicitly: it must equal the plan price. / التحقق من المبلغ.
+      if (!PLAN_IDS.includes(plan) || event.amount !== priceWithVat(plan)) return reply.status(202).send({ ignored: true, reason: "amount_mismatch" });
+      const current = await ctx.store.getSubscription(tenantId);
+      if (!current) return reply.status(202).send({ ignored: true });
+      const base = Math.max(ctx.now().getTime(), current.status === "ACTIVE" ? current.currentPeriodEnd.getTime() : 0);
+      await ctx.store.updateSubscription(tenantId, { planId: plan, status: "ACTIVE", currentPeriodEnd: new Date(base + BILLING_PERIOD_MS) });
+      await ctx.store.appendAudit(tenantId, { actorUserId: null, action: "billing.paid", entity: "subscription", entityId: null, ip: req.ip, metadata: { plan, amount: event.amount } });
+      return { ok: true };
+    }
+    if (kind === "inv") {
+      const inv = await ctx.store.getInvoice(tenantId, target);
+      if (!inv) return reply.status(202).send({ ignored: true });
+      await ctx.store.recordInvoicePayment(tenantId, inv.id, {
+        provider: ctx.payments.name, providerPaymentId: event.providerPaymentId, amount: event.amount, platformFee: platformFee(event.amount),
+        method: event.method, receivedAt: event.occurredAt,
+      });
+      await ctx.store.appendAudit(tenantId, { actorUserId: null, action: "invoice.paid", entity: "invoice", entityId: inv.id, ip: req.ip, metadata: { amount: event.amount } });
+      return { ok: true };
+    }
+    return reply.status(202).send({ ignored: true });
+  });
+};
