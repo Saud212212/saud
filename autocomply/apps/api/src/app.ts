@@ -3,7 +3,8 @@ import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import { ZodError } from "zod";
-import { can, verifyAccessToken, InvalidTokenError, type AccessClaims, type Permission } from "@autocomply/auth";
+import { can, checkEntitlement, verifyAccessToken, InvalidTokenError, type AccessClaims, type Feature, type Permission } from "@autocomply/auth";
+import type { ChatModel, OcrEngine } from "@autocomply/ai";
 import type { PaymentProvider } from "@autocomply/payments";
 import { InvoiceValidationError } from "@autocomply/zatca";
 import { authRoutes } from "./routes/auth.js";
@@ -12,7 +13,18 @@ import { dashboardRoutes } from "./routes/dashboard.js";
 import { egsRoutes } from "./routes/egs.js";
 import { invoiceRoutes } from "./routes/invoices.js";
 import { toolRoutes } from "./routes/tools.js";
+import { aiRoutes } from "./routes/ai.js";
+import { bankingRoutes } from "./routes/banking.js";
+import { complianceRoutes } from "./routes/compliance.js";
+import { hrRoutes } from "./routes/hr.js";
+import { licenseRoutes } from "./routes/licenses.js";
+import { settingsRoutes } from "./routes/settings.js";
+import { taxRoutes } from "./routes/tax.js";
+import type { ActivationService } from "./services/activation.js";
+import { NotConfiguredOpenBanking, StatementParseError, type OpenBankingProvider } from "./services/banking.js";
+import { InsightsService } from "./services/insights.js";
 import { DomainError, InvoicingService } from "./services/invoicing.js";
+import type { ModulesStore } from "./store/modules-types.js";
 import type { EgsOnboardingService } from "./services/egs-onboarding.js";
 import type { ZatcaSubmitter } from "./services/zatca-submitter.js";
 import type { Store } from "./store/types.js";
@@ -23,6 +35,13 @@ import type { Store } from "./store/types.js";
  */
 export interface AppDeps {
   store: Store;
+  modules: ModulesStore;
+  /** Production activation (compliance samples + production CSID). / تفعيل الإنتاج. */
+  activation?: ActivationService;
+  openBanking?: OpenBankingProvider;
+  ocr?: OcrEngine;
+  /** null = assistant answers from the knowledge base only. / بدون نموذج: الإجابة من قاعدة المعرفة. */
+  chatModel?: ChatModel | null;
   payments: PaymentProvider;
   submitter: ZatcaSubmitter;
   onboarding?: EgsOnboardingService;
@@ -43,6 +62,10 @@ declare module "fastify" {
 
 export interface AppContext extends AppDeps {
   invoicing: InvoicingService;
+  insights: InsightsService;
+  openBanking: OpenBankingProvider;
+  /** preHandler: the tenant's plan must include the feature. / الخطة يجب أن تشمل الميزة. */
+  entitled: (f: Feature) => (req: FastifyRequest, reply: FastifyReply) => Promise<void>;
   now: () => Date;
   /** preHandler that requires a valid token and the permission. / يتطلب رمزاً صالحاً وصلاحية. */
   requires: (p: Permission) => (req: FastifyRequest, reply: FastifyReply) => Promise<void>;
@@ -87,7 +110,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   app.setErrorHandler((err, req, reply) => {
     if (err instanceof ZodError) return reply.status(400).send({ error: "VALIDATION", issues: err.issues.map((i) => ({ path: i.path.join("."), message: i.message })) });
     if (err instanceof InvoiceValidationError) return reply.status(422).send({ error: "INVOICE_INVALID", issues: err.issues });
-    if (err instanceof DomainError) return reply.status(err.httpStatus).send({ error: err.code, message: err.message });
+    if (err instanceof DomainError) return reply.status(err.httpStatus).send({ error: err.code, message: err.message, ...(err.details ? { details: err.details } : {}) });
+    if (err instanceof StatementParseError) return reply.status(422).send({ error: "STATEMENT_INVALID", message: err.message });
     const status = typeof (err as { statusCode?: unknown }).statusCode === "number" ? (err as { statusCode: number }).statusCode : 500;
     if (status >= 500) req.log.error({ err }, "unhandled error");
     return reply.status(status).send({ error: status >= 500 ? "INTERNAL" : "BAD_REQUEST", message: status >= 500 ? "Internal error" : (err as Error).message });
@@ -98,7 +122,18 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     if (!can(req.auth.role, p)) return reply.status(403).send({ error: "FORBIDDEN" });
   };
 
-  const ctx: AppContext = { ...deps, now, requires, invoicing: new InvoicingService(deps.store, deps.submitter, deps.secretsKey, now) };
+  const entitled = (f: Feature) => async (req: FastifyRequest, reply: FastifyReply) => {
+    if (!req.auth) return reply.status(401).send({ error: "UNAUTHENTICATED" });
+    const sub = await deps.store.getSubscription(req.auth.tenantId);
+    const r = sub ? checkEntitlement(sub, now(), { feature: f }) : { ok: false as const, reason: "inactive" as const };
+    if (!r.ok) return reply.status(402).send({ error: `ENTITLEMENT_${r.reason.toUpperCase()}`, feature: f });
+  };
+
+  const ctx: AppContext = {
+    ...deps, now, requires, entitled, openBanking: deps.openBanking ?? new NotConfiguredOpenBanking(),
+    invoicing: new InvoicingService(deps.store, deps.submitter, deps.secretsKey, now),
+    insights: new InsightsService(deps.store, deps.modules),
+  };
 
   app.get("/health", async () => ({ ok: true }));
   await app.register(authRoutes(ctx), { prefix: "/v1/auth" });
@@ -107,6 +142,13 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(dashboardRoutes(ctx), { prefix: "/v1/dashboard" });
   await app.register(egsRoutes(ctx), { prefix: "/v1/egs" });
   await app.register(toolRoutes(ctx), { prefix: "/v1/tools" });
+  await app.register(settingsRoutes(ctx), { prefix: "/v1/settings" });
+  await app.register(hrRoutes(ctx), { prefix: "/v1/hr" });
+  await app.register(taxRoutes(ctx), { prefix: "/v1/tax" });
+  await app.register(licenseRoutes(ctx), { prefix: "/v1/licenses" });
+  await app.register(bankingRoutes(ctx), { prefix: "/v1/banking" });
+  await app.register(aiRoutes(ctx), { prefix: "/v1/ai" });
+  await app.register(complianceRoutes(ctx), { prefix: "/v1/compliance" });
   return app;
 }
 

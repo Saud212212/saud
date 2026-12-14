@@ -2,7 +2,10 @@ import { randomBytes } from "node:crypto";
 import { vi } from "vitest";
 import type { SubmissionResult } from "@autocomply/zatca";
 import { MoyasarProvider } from "@autocomply/payments";
-import { buildApp } from "../src/app.js";
+import { buildApp, type AppDeps } from "../src/app.js";
+import { MemoryStore } from "../src/store/memory.js";
+import { MemoryModulesStore } from "../src/store/modules-memory.js";
+import type { ModulesStore } from "../src/store/modules-types.js";
 import { encryptSecret } from "../src/crypto.js";
 import type { ZatcaSubmitter } from "../src/services/zatca-submitter.js";
 import type { Store } from "../src/store/types.js";
@@ -24,11 +27,11 @@ export class FakeSubmitter implements ZatcaSubmitter {
   }
 }
 
-export async function makeApp(store: Store, clock?: () => Date) {
+export async function makeApp(store: Store, clock?: () => Date, modules?: ModulesStore, extra: Partial<AppDeps> = {}) {
   const submitter = new FakeSubmitter();
   const fetchMock = vi.fn().mockResolvedValue({ status: 201, json: async () => ({ id: "moy_inv_1", url: "https://checkout.moyasar.test/1", status: "initiated" }) });
   const app = await buildApp({
-    store, submitter, payments: new MoyasarProvider("sk_test", WEBHOOK_SECRET, fetchMock), jwtSecret: JWT_SECRET, secretsKey: SECRETS_KEY,
+    store, modules: modules ?? new MemoryModulesStore(store as MemoryStore), ...extra, submitter, payments: new MoyasarProvider("sk_test", WEBHOOK_SECRET, fetchMock), jwtSecret: JWT_SECRET, secretsKey: SECRETS_KEY,
     corsOrigins: ["http://localhost:3000"], publicAppUrl: "http://localhost:3000", ...(clock ? { clock } : {}),
   });
   return { app, submitter, fetchMock };

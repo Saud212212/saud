@@ -39,6 +39,33 @@ export const GOSI_LEGACY_RATES: GosiRateTable = {
   minWageSaudi: fromSar(1_500),
 };
 
+/** Start of the new Social Insurance Law (Royal Decree M/273). / بداية نظام التأمينات الجديد. */
+export const NEW_SOCIAL_INSURANCE_LAW_DATE = new Date(Date.UTC(2024, 6, 3));
+
+/**
+ * Annuity rate (each side) for Saudis under the new law, by date: 9% until the first step, then
+ * +0.5 percentage point every July (GOSI announced the first step from 1 July 2025) up to 11%.
+ * نسبة المعاشات للمسجلين الجدد: 9٪ ثم زيادة 0.5٪ كل يوليو حتى 11٪ (يوليو 2028).
+ */
+export function newLawAnnuityRateBp(onDate: Date): number {
+  const y = onDate.getUTCFullYear();
+  const stepsThisYear = onDate.getUTCMonth() >= 6 ? y - 2024 : y - 2025; // July 2025 = step 1
+  const steps = Math.max(0, Math.min(4, stepsThisYear));
+  return 900 + steps * 50;
+}
+
+/**
+ * Rate table for one employee on a date. Saudis first registered on/after 3 July 2024 with no prior
+ * contribution period fall under the new law; everyone else stays on the legacy table.
+ * اختيار جدول النسب حسب تاريخ أول تسجيل في التأمينات.
+ */
+export function gosiRateTableFor(e: { nationality: Nationality; firstRegisteredAt?: Date | null; hadPriorContribution?: boolean }, onDate: Date): GosiRateTable {
+  const newLaw = e.nationality === "SAUDI" && !e.hadPriorContribution && !!e.firstRegisteredAt && e.firstRegisteredAt >= NEW_SOCIAL_INSURANCE_LAW_DATE;
+  if (!newLaw) return GOSI_LEGACY_RATES;
+  const bp = newLawAnnuityRateBp(onDate);
+  return { ...GOSI_LEGACY_RATES, id: `new-law-${bp}`, annuitiesEmployerBp: bp, annuitiesEmployeeBp: bp };
+}
+
 export interface GosiEmployeeInput {
   readonly nationality: Nationality;
   /** Monthly basic wage in halalas. / الأجر الأساسي الشهري. */

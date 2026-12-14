@@ -28,12 +28,15 @@ export const dashboardRoutes = (ctx: AppContext): FastifyPluginAsync => async (a
     const zakat = zakatDeadline(new Date(Date.UTC(now.getUTCFullYear() - (now.getUTCMonth() < 4 ? 1 : 0), 11, 31)));
     const deadlines = [vat, zakat].map((d) => ({ kind: d.kind, dueDate: d.dueDate.toISOString().slice(0, 10), daysLeft: daysUntil(d.dueDate, now) }));
     const subscriptionActive = sub ? isSubscriptionActive(sub, now) : false;
+    // Same score as /v1/compliance/overview (all modules). / نفس مؤشر النظرة الشاملة.
+    const snap = await ctx.insights.snapshot(tid, now);
+    const health = ctx.insights.health(snap, await ctx.insights.alerts(tid, now, snap), now);
     return {
       stats,
       deadlines,
       subscription: sub && { ...sub, planNameAr: PLANS[sub.planId].nameAr, active: subscriptionActive },
       egs: egs ? { status: egs.status, environment: egs.environment } : null,
-      health: complianceScore({ egsOnboarded: !!egs, rejected: stats.rejected, pendingRetry: stats.pendingRetry, subscriptionActive, vatDaysLeft: daysUntil(vat.dueDate, now) }),
+      health,
     };
   });
 };

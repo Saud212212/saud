@@ -40,3 +40,26 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
   if (!res.ok) throw new ApiError(res.status, data);
   return data as T;
 }
+
+export type Result<T> = { ok: true; data: T } | { ok: false; status: number; code: string };
+
+/**
+ * Like api(), but returns plan/permission errors instead of throwing, so a page can show an
+ * upgrade or "no access" message for one section. / يعيد أخطاء الخطة والصلاحيات بدلاً من رميها.
+ */
+export async function tryApi<T>(path: string, returnTo = "/"): Promise<Result<T>> {
+  try {
+    return { ok: true, data: await api<T>(path, { returnTo }) };
+  } catch (e) {
+    if (e instanceof ApiError) return { ok: false, status: e.status, code: (e.body as { error?: string } | null)?.error ?? "ERROR" };
+    throw e;
+  }
+}
+
+/** Raw authenticated GET for file downloads through the BFF. / تنزيل الملفات عبر الخادم الوسيط. */
+export async function apiRaw(path: string): Promise<Response> {
+  const jar = await cookies();
+  const at = jar.get(ACCESS_COOKIE)?.value;
+  if (!at) return new Response("Unauthorized", { status: 401 });
+  return fetch(`${API_URL}${path}`, { headers: { authorization: `Bearer ${at}` }, cache: "no-store" });
+}

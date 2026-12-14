@@ -63,6 +63,15 @@ export const invoiceRoutes = (ctx: AppContext): FastifyPluginAsync => async (app
     return inv ?? reply.status(404).send({ error: "NOT_FOUND" });
   });
 
+  /** Lines, buyer and references for the printable invoice. / بيانات الفاتورة للطباعة. */
+  app.get("/:id/detail", { preHandler: ctx.requires("invoice:read") }, async (req, reply) => {
+    const { id } = z.object({ id: z.uuid() }).parse(req.params);
+    const tid = req.auth!.tenantId;
+    const [inv, detail, tenant] = await Promise.all([ctx.store.getInvoice(tid, id), ctx.modules.getInvoiceDetail(tid, id), ctx.store.getTenant(tid)]);
+    if (!inv || !detail || !tenant) return reply.status(404).send({ error: "NOT_FOUND" });
+    return { ...inv, ...detail, seller: { name: tenant.legalNameAr, vatNumber: tenant.vatNumber, crNumber: tenant.crNumber, address: tenant.address } };
+  });
+
   app.get("/:id/xml", { preHandler: ctx.requires("invoice:read") }, async (req, reply) => {
     const { id } = z.object({ id: z.uuid() }).parse(req.params);
     const xml = await ctx.store.getInvoiceXml(req.auth!.tenantId, id);

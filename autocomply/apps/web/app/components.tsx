@@ -8,7 +8,7 @@ export function Card({ title, children, className = "" }: { title?: string; chil
   );
 }
 
-export function Stat({ label, value, hint }: { label: string; value: string; hint?: string }) {
+export function Stat({ label, value, hint }: { label: string; value: string; hint?: string | undefined }) {
   return (
     <Card>
       <p className="text-sm text-slate-500">{label}</p>
@@ -44,14 +44,42 @@ export function Badge({ label, tone }: { label: string; tone: string }) {
   return <span className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-medium ${tone}`}>{label}</span>;
 }
 
-export function Field({ label, name, type = "text", required = true, placeholder, pattern, defaultValue, dir }: {
+export function Field({ label, name, type = "text", required = true, placeholder, pattern, defaultValue, dir, step, min, max }: {
   label: string; name: string; type?: string; required?: boolean; placeholder?: string; pattern?: string; defaultValue?: string; dir?: "ltr" | "rtl";
+  step?: string; min?: string; max?: string;
 }) {
   return (
     <label className="block">
       <span className="mb-1 block text-sm font-medium text-slate-700">{label}</span>
-      <input name={name} type={type} required={required} placeholder={placeholder} pattern={pattern} defaultValue={defaultValue} dir={dir}
+      <input name={name} type={type} required={required} placeholder={placeholder} pattern={pattern} defaultValue={defaultValue} dir={dir} step={step} min={min} max={max}
         className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900 outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-100" />
     </label>
+  );
+}
+
+export function Select({ label, name, options, defaultValue }: { label: string; name: string; options: readonly (readonly [string, string])[]; defaultValue?: string }) {
+  return (
+    <label className="block">
+      <span className="mb-1 block text-sm font-medium text-slate-700">{label}</span>
+      <select name={name} defaultValue={defaultValue} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900 outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-100">
+        {options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+      </select>
+    </label>
+  );
+}
+
+export function Check({ label, name, defaultChecked }: { label: string; name: string; defaultChecked?: boolean }) {
+  return (
+    <label className="flex items-center gap-2 text-sm text-slate-700">
+      <input type="checkbox" name={name} defaultChecked={defaultChecked} className="h-4 w-4 accent-brand-600" />{label}
+    </label>
+  );
+}
+
+export function Submit({ children, tone = "primary" }: { children: React.ReactNode; tone?: "primary" | "secondary" }) {
+  return (
+    <button className={tone === "primary"
+      ? "rounded-lg bg-brand-700 px-4 py-2 font-semibold text-white hover:bg-brand-900"
+      : "rounded-lg border border-slate-300 px-4 py-2 text-slate-700 hover:bg-slate-100"}>{children}</button>
   );
 }

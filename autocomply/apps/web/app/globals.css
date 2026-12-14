@@ -18,3 +18,9 @@ body {
   direction: ltr;
   unicode-bidi: isolate;
 }
+
+@media print {
+  aside, header button, .print\:hidden { display: none !important; }
+  body { background: white; }
+  main { padding: 0 !important; }
+}

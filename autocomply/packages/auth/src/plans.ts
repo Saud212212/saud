@@ -5,7 +5,7 @@
 export const PLAN_IDS = ["BASIC", "PROFESSIONAL", "ENTERPRISE"] as const;
 export type PlanId = (typeof PLAN_IDS)[number];
 
-export type Feature = "einvoicing" | "vat" | "gosi" | "nitaqat" | "open_banking" | "ai_assistant" | "api_access" | "erp_integration" | "custom_reports";
+export type Feature = "einvoicing" | "vat" | "gosi" | "nitaqat" | "wps" | "licensing" | "open_banking" | "ai_assistant" | "api_access" | "erp_integration" | "custom_reports";
 
 export interface Plan {
   readonly id: PlanId;
@@ -22,15 +22,15 @@ export interface Plan {
 export const PLANS: Record<PlanId, Plan> = {
   BASIC: {
     id: "BASIC", nameAr: "أساسي", nameEn: "Basic", monthlyPrice: 299_00, maxEmployees: 10, maxInvoicesPerMonth: 100,
-    features: new Set<Feature>(["einvoicing", "vat"]),
+    features: new Set<Feature>(["einvoicing", "vat", "licensing"]),
   },
   PROFESSIONAL: {
     id: "PROFESSIONAL", nameAr: "محترف", nameEn: "Professional", monthlyPrice: 999_00, maxEmployees: 100, maxInvoicesPerMonth: 1000,
-    features: new Set<Feature>(["einvoicing", "vat", "gosi", "nitaqat", "open_banking", "ai_assistant"]),
+    features: new Set<Feature>(["einvoicing", "vat", "licensing", "gosi", "nitaqat", "wps", "open_banking", "ai_assistant"]),
   },
   ENTERPRISE: {
     id: "ENTERPRISE", nameAr: "مؤسسي", nameEn: "Enterprise", monthlyPrice: 4_999_00, maxEmployees: null, maxInvoicesPerMonth: null,
-    features: new Set<Feature>(["einvoicing", "vat", "gosi", "nitaqat", "open_banking", "ai_assistant", "api_access", "erp_integration", "custom_reports"]),
+    features: new Set<Feature>(["einvoicing", "vat", "licensing", "gosi", "nitaqat", "wps", "open_banking", "ai_assistant", "api_access", "erp_integration", "custom_reports"]),
   },
 };
 

@@ -85,6 +85,28 @@ enum Nationality {
   NON_SAUDI
 }
 
+enum PurchaseType {
+  DOMESTIC
+  IMPORT_CUSTOMS
+  IMPORT_REVERSE_CHARGE
+}
+
+enum PayrollStatus {
+  DRAFT
+  APPROVED
+  PAID
+}
+
+enum LicenseType {
+  COMMERCIAL_REGISTRATION
+  CHAMBER
+  MUNICIPALITY
+  CIVIL_DEFENSE
+  IQAMA
+  WORK_PERMIT
+  OTHER
+}
+
 model Tenant {
   id               String   @id @default(uuid()) @db.Uuid
   legalNameAr      String
@@ -108,6 +130,12 @@ model Tenant {
   payments     Payment[]
   employees    Employee[]
   auditLogs    AuditLog[]
+  settings     TenantSettings?
+  purchases    Purchase[]
+  payrollRuns  PayrollRun[]
+  licenses     License[]
+  whtPayments  WhtPayment[]
+  bankTxns     BankTransaction[]
 
   @@map("tenants")
 }
@@ -211,6 +239,8 @@ model EgsUnit {
   /// Invoice chain: last ICV and last invoice hash. Advanced with SELECT ... FOR UPDATE.
   lastIcv           Int              @default(0)
   lastInvoiceHash   String
+  /// Kept to exchange the compliance CSID for the production CSID. / لطلب شهادة الإنتاج.
+  complianceRequestId String?
   createdAt         DateTime         @default(now())
   updatedAt         DateTime         @updatedAt
 
@@ -245,6 +275,8 @@ model Invoice {
   qr                String
   zatcaResponse     Json?
   submittedAt       DateTime?
+  retryCount        Int            @default(0)
+  lastRetryAt       DateTime?
   issuedAt          DateTime
   createdAt         DateTime       @default(now())
 
@@ -258,6 +290,7 @@ model Invoice {
   @@unique([egsUnitId, icv])
   @@index([tenantId, issuedAt])
   @@index([tenantId, status])
+  @@index([status, issuedAt])
   @@map("invoices")
 }
 
@@ -326,6 +359,18 @@ model Employee {
   iqamaExpiry      DateTime?
   terminatedAt     DateTime?
   createdAt        DateTime    @default(now())
+  otherAllowances  BigInt      @default(0)
+  iban             String?     @db.VarChar(34)
+  jobTitle         String?
+  /// Wage registered at GOSI (may differ from payroll → flagged). / الأجر المسجل في التأمينات.
+  gosiRegisteredWage      BigInt?
+  gosiFirstRegisteredAt   DateTime?
+  gosiHadPriorContribution Boolean @default(false)
+  gccNational      Boolean     @default(false)
+  disabled         Boolean     @default(false)
+  ftePct           Int         @default(100)
+  workPermitExpiry DateTime?
+  contractEndDate  DateTime?
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
@@ -349,4 +394,138 @@ model AuditLog {
 
   @@index([tenantId, at])
   @@map("audit_logs")
+}
+
+/// Per-tenant compliance settings. / إعدادات الامتثال للمنشأة.
+model TenantSettings {
+  tenantId           String   @id @db.Uuid
+  vatFrequency       String   @default("QUARTERLY")
+  zakatCalendar      String   @default("GREGORIAN")
+  /// Nitaqat band floors copied from Qiwa (fixed % or {a,b} log form). / حدود النطاقات من قوى.
+  nitaqatThresholds  Json?
+  nitaqatActivity    String?
+  salaryDueDay       Int      @default(1)
+  molEstablishmentId String?
+  alertWebhookUrl    String?
+  bankOpeningBalance BigInt   @default(0)
+  bankBalanceAt      DateTime?
+  updatedAt          DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@map("tenant_settings")
+}
+
+/// Purchases / expenses carrying input VAT. / المشتريات وضريبة المدخلات.
+model Purchase {
+  id                String       @id @default(uuid()) @db.Uuid
+  tenantId          String       @db.Uuid
+  supplierName      String
+  supplierVatNumber String?      @db.VarChar(15)
+  invoiceNumber     String?
+  issueDate         DateTime
+  type              PurchaseType @default(DOMESTIC)
+  category          VatCategory  @default(S)
+  netAmount         BigInt
+  vatAmount         BigInt
+  deductible        Boolean      @default(true)
+  source            String       @default("MANUAL")
+  createdAt         DateTime     @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, issueDate])
+  @@map("purchases")
+}
+
+model PayrollRun {
+  id        String        @id @default(uuid()) @db.Uuid
+  tenantId  String        @db.Uuid
+  period    String        @db.VarChar(7)
+  status    PayrollStatus @default(DRAFT)
+  paidAt    DateTime?
+  createdAt DateTime      @default(now())
+
+  tenant Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  items  PayrollItem[]
+
+  @@unique([tenantId, period])
+  @@map("payroll_runs")
+}
+
+model PayrollItem {
+  id              String @id @default(uuid()) @db.Uuid
+  tenantId        String @db.Uuid
+  runId           String @db.Uuid
+  employeeId      String @db.Uuid
+  fullName        String
+  idNumber        String
+  iban            String
+  basic           BigInt
+  housing         BigInt
+  otherAllowances BigInt
+  deductions      BigInt
+  net             BigInt
+
+  run PayrollRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@index([runId])
+  @@map("payroll_items")
+}
+
+model License {
+  id        String      @id @default(uuid()) @db.Uuid
+  tenantId  String      @db.Uuid
+  type      LicenseType
+  name      String
+  number    String?
+  issuer    String?
+  expiresAt DateTime
+  notes     String?
+  createdAt DateTime    @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, expiresAt])
+  @@map("licenses")
+}
+
+/// Payments to non-residents subject to withholding tax. / مدفوعات خاضعة لضريبة الاستقطاع.
+model WhtPayment {
+  id           String   @id @default(uuid()) @db.Uuid
+  tenantId     String   @db.Uuid
+  payeeName    String
+  country      String   @db.VarChar(2)
+  type         String
+  relatedParty Boolean  @default(false)
+  treatyRateBp Int?
+  amount       BigInt
+  tax          BigInt
+  paidAt       DateTime
+  createdAt    DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, paidAt])
+  @@map("wht_payments")
+}
+
+/// Bank statement lines (imported file or licensed Open Banking feed). / حركات الحساب البنكي.
+model BankTransaction {
+  id               String   @id @default(uuid()) @db.Uuid
+  tenantId         String   @db.Uuid
+  bookedAt         DateTime
+  amount           BigInt
+  description      String
+  reference        String?
+  externalId       String
+  matchedInvoiceId String?  @db.Uuid
+  source           String   @default("IMPORT")
+  createdAt        DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, externalId])
+  @@index([tenantId, bookedAt])
+  @@map("bank_transactions")
 }

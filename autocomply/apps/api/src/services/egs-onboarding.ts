@@ -41,7 +41,14 @@ export interface CsidIssuer {
 }
 
 export class EgsOnboardingService {
-  constructor(private readonly store: Store, private readonly csr: CsrGenerator, private readonly issuer: CsidIssuer, private readonly secretsKey: string) {}
+  constructor(
+    private readonly store: Store,
+    private readonly csr: CsrGenerator,
+    private readonly issuer: CsidIssuer,
+    private readonly secretsKey: string,
+    /** Persists the compliance request id needed later for the production CSID. */
+    private readonly onComplianceCsid?: (tenantId: string, egsId: string, requestId: string) => Promise<void>,
+  ) {}
 
   async onboard(tenantId: string, req: { environment: EgsEnvironment; otp: string; branchName: string; industry: string; city: string; invoiceTypes: CsrInput["invoiceType"] }): Promise<EgsRecord> {
     const tenant = await this.store.getTenant(tenantId);
@@ -60,7 +67,7 @@ export class EgsOnboardingService {
     });
     const { privateKeyPem, csrPem } = await this.csr.generate(cfg);
     const csid = await this.issuer.requestComplianceCsid(req.environment, csrPem, req.otp);
-    return this.store.upsertEgs(tenantId, {
+    const egs = await this.store.upsertEgs(tenantId, {
       name: req.branchName,
       environment: req.environment,
       status: "COMPLIANCE",
@@ -68,5 +75,7 @@ export class EgsOnboardingService {
       privateKeyEnc: encryptSecret(privateKeyPem, this.secretsKey),
       csidSecretEnc: encryptSecret(csid.secret, this.secretsKey),
     });
+    if (this.onComplianceCsid && csid.requestId) await this.onComplianceCsid(tenantId, egs.id, csid.requestId);
+    return egs;
   }
 }

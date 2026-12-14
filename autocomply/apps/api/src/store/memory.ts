@@ -5,7 +5,16 @@ import type {
   SessionRecord, SignupInput, Store, SubscriptionRecord, TenantRecord, UserRecord,
 } from "./types.js";
 
-interface StoredInvoice extends InvoiceRecord { tenantId: string; xml: string }
+export interface StoredInvoice extends InvoiceRecord {
+  tenantId: string;
+  egsId: string;
+  xml: string;
+  lines: NewInvoiceData["lines"];
+  customerVatNumber: string | null;
+  billingReference: string | null;
+  retryCount: number;
+  lastRetryAt: Date | null;
+}
 
 /**
  * In-memory Store for tests and local demos. Not for production.
@@ -80,7 +89,8 @@ export class MemoryStore implements Store {
     const data = build({ egs: strip(e), icv: e.lastIcv + 1, previousInvoiceHash: e.lastInvoiceHash });
     if ([...this.invoices.values()].some((i) => i.tenantId === tenantId && i.number === data.number)) throw new Error("UNIQUE:number");
     const rec: StoredInvoice = {
-      id: randomUUID(), tenantId, xml: data.xml, number: data.number, uuid: data.uuid, profile: data.profile, kind: data.kind,
+      id: randomUUID(), tenantId, egsId, xml: data.xml, lines: data.lines, customerVatNumber: data.customer?.vatNumber ?? null,
+      billingReference: data.billingReference, retryCount: 0, lastRetryAt: null, number: data.number, uuid: data.uuid, profile: data.profile, kind: data.kind,
       status: "SIGNED", icv: data.icv, invoiceHash: data.invoiceHash, totalExclVat: data.totalExclVat, totalVat: data.totalVat,
       totalInclVat: data.totalInclVat, amountPaid: 0, issuedAt: data.issuedAt, customerName: data.customer?.registrationName ?? null,
       qr: data.qr, zatcaResponse: null,
@@ -127,11 +137,11 @@ export class MemoryStore implements Store {
   async appendAudit(tenantId: string, e: AuditEntry) { this.audit.push({ ...e, tenantId, at: new Date() }); }
 }
 
-function strip(e: EgsRecord): EgsRecord {
+export function strip(e: EgsRecord): EgsRecord {
   return { id: e.id, name: e.name, environment: e.environment, status: e.status, certificate: e.certificate, privateKeyEnc: e.privateKeyEnc, csidSecretEnc: e.csidSecretEnc };
 }
 
-function publicInvoice(i: StoredInvoice): InvoiceRecord {
-  const { tenantId: _t, xml: _x, ...rest } = i;
+export function publicInvoice(i: StoredInvoice): InvoiceRecord {
+  const { tenantId: _t, egsId: _e, xml: _x, lines: _l, customerVatNumber: _c, billingReference: _b, retryCount: _r, lastRetryAt: _a, ...rest } = i;
   return { ...rest };
 }

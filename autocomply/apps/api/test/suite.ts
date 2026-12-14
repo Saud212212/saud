@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { describe, expect, it } from "vitest";
 import { readQr, sha256Base64, stripForHash } from "@autocomply/zatca";
+import type { ModulesStore } from "../src/store/modules-types.js";
 import type { Store } from "../src/store/types.js";
 import { makeApp, onboardTestEgs, signupBody, WEBHOOK_SECRET } from "./harness.js";
 
@@ -10,12 +11,12 @@ type Ctx = Awaited<ReturnType<typeof makeApp>>;
  * Behavioural API suite, run against every Store adapter.
  * مجموعة اختبارات تكامل تُشغَّل على كل محوّلات التخزين.
  */
-export function apiSuite(name: string, makeStore: () => Store) {
+export function apiSuite(name: string, makeStores: () => { store: Store; modules: ModulesStore }) {
   describe(`API (${name})`, () => {
     const setup = async (clock?: () => Date) => {
-      const store = makeStore();
-      const ctx = await makeApp(store, clock);
-      return { store, ...ctx };
+      const { store, modules } = makeStores();
+      const ctx = await makeApp(store, clock, modules);
+      return { store, modules, ...ctx };
     };
     const signup = async (app: FastifyInstance, over: Record<string, unknown> = {}) => {
       const body = signupBody(over);
