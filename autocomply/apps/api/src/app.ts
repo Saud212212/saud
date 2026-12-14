@@ -14,6 +14,7 @@ import { egsRoutes } from "./routes/egs.js";
 import { invoiceRoutes } from "./routes/invoices.js";
 import { toolRoutes } from "./routes/tools.js";
 import { aiRoutes } from "./routes/ai.js";
+import { API_KEY_PREFIX, apiKeyRoutes, hashApiKey } from "./routes/api-keys.js";
 import { bankingRoutes } from "./routes/banking.js";
 import { complianceRoutes } from "./routes/compliance.js";
 import { hrRoutes } from "./routes/hr.js";
@@ -95,8 +96,22 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     }
   });
 
-  app.addHook("onRequest", async (req) => {
+  app.addHook("onRequest", async (req, reply) => {
     const h = req.headers.authorization;
+    if (h?.startsWith(`Bearer ${API_KEY_PREFIX}`)) {
+      // Integration key: invoice endpoints only, Enterprise plan only. / مفتاح ربط: الفواتير فقط.
+      const key = await deps.modules.findApiKey(hashApiKey(h.slice(7)));
+      if (!key || key.revokedAt) return reply.status(401).send({ error: "INVALID_API_KEY" });
+      const path = req.url.split("?")[0] ?? "";
+      if (!(path === "/v1/invoices" || path.startsWith("/v1/invoices/"))) return reply.status(403).send({ error: "API_KEY_SCOPE" });
+      const sub = await deps.store.getSubscription(key.tenantId);
+      const ent = sub ? checkEntitlement(sub, now(), { feature: "api_access" }) : { ok: false as const, reason: "inactive" as const };
+      if (!ent.ok) return reply.status(402).send({ error: `ENTITLEMENT_${ent.reason.toUpperCase()}`, feature: "api_access" });
+      await deps.modules.touchApiKey(key.id, now());
+      // ACCOUNTANT-level role; actor id is the key id (a UUID, recorded in the audit log).
+      req.auth = { userId: key.id, tenantId: key.tenantId, role: "ACCOUNTANT" };
+      return;
+    }
     if (h?.startsWith("Bearer ")) {
       try {
         req.auth = await verifyAccessToken(h.slice(7), deps.jwtSecret);
@@ -149,6 +164,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(bankingRoutes(ctx), { prefix: "/v1/banking" });
   await app.register(aiRoutes(ctx), { prefix: "/v1/ai" });
   await app.register(complianceRoutes(ctx), { prefix: "/v1/compliance" });
+  await app.register(apiKeyRoutes(ctx), { prefix: "/v1/api-keys" });
   return app;
 }
 

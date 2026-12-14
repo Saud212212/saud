@@ -1,0 +1,5 @@
+{
+  "extends": "expo/tsconfig.base.json",
+  "compilerOptions": { "strict": true, "noUncheckedIndexedAccess": true, "types": [] },
+  "include": ["index.ts", "src", "test"]
+}

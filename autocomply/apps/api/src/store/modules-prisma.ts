@@ -13,6 +13,7 @@ import type { EgsRecord, InvoiceStatus } from "./types.js";
  * تخزين الإنتاج لوحدات الامتثال عبر اتصال خاضع لسياسات RLS.
  */
 const n = (v: bigint | null) => (v === null ? null : Number(v));
+const KEY_FIELDS = { id: true, name: true, prefix: true, lastUsedAt: true, revokedAt: true, createdAt: true } as const;
 
 type EmpRow = Prisma.EmployeeGetPayload<object>;
 const toEmployee = (e: EmpRow): EmployeeRecord => ({
@@ -41,6 +42,23 @@ const toRun = (r: RunRow): PayrollRunRecord => ({
 export class PrismaModulesStore implements ModulesStore {
   constructor(private readonly system: PrismaClient, private readonly app: PrismaClient) {}
   private t<T>(tenantId: string, fn: (tx: TenantTx) => Promise<T>) { return withTenant(this.app, tenantId, fn); }
+
+  async createApiKey(tenantId: string, k: { name: string; prefix: string; keyHash: string; createdBy: string | null }) {
+    return this.t(tenantId, (tx) => tx.apiKey.create({ data: { tenantId, ...k }, select: KEY_FIELDS }));
+  }
+  async listApiKeys(tenantId: string) {
+    return this.t(tenantId, (tx) => tx.apiKey.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" }, select: KEY_FIELDS }));
+  }
+  async revokeApiKey(tenantId: string, id: string, now: Date) {
+    const r = await this.t(tenantId, (tx) => tx.apiKey.updateMany({ where: { id, tenantId, revokedAt: null }, data: { revokedAt: now } }));
+    return r.count > 0;
+  }
+  findApiKey(keyHash: string) {
+    return this.system.apiKey.findUnique({ where: { keyHash }, select: { id: true, tenantId: true, revokedAt: true } });
+  }
+  async touchApiKey(id: string, now: Date) {
+    await this.system.apiKey.update({ where: { id }, data: { lastUsedAt: now } });
+  }
 
   async getInvoiceDetail(tenantId: string, id: string) {
     const i = await this.t(tenantId, (tx) => tx.invoice.findFirst({ where: { id, tenantId }, include: { customer: { select: { registrationName: true, vatNumber: true } }, lines: { orderBy: { position: "asc" } } } }));

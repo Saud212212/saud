@@ -2,8 +2,11 @@ import { api } from "@/lib/api";
 import { msg } from "@/lib/messages";
 import type { Settings } from "@/lib/types";
 import { Card, Field, Select, Submit } from "../components";
-import { activateEgsAction, onboardEgsAction, saveSettingsAction } from "../module-actions";
-import { Flash, Shell } from "../shell";
+import { tryApi } from "@/lib/api";
+import { date } from "@/lib/format";
+import { activateEgsAction, onboardEgsAction, revokeApiKeyAction, saveSettingsAction } from "../module-actions";
+import { Flash, Locked, Shell, Table } from "../shell";
+import { NewApiKey } from "./api-keys";
 
 const EGS_AR: Record<string, string> = { PENDING_ONBOARDING: "بانتظار التسجيل", COMPLIANCE: "مرحلة الامتثال", ACTIVE: "مفعّلة للإنتاج", REVOKED: "ملغاة" };
 const th = (v: number | { a: number; b: number } | undefined) => (typeof v === "number" ? String(v) : "");
@@ -11,7 +14,10 @@ const th = (v: number | { a: number; b: number } | undefined) => (typeof v === "
 /** Settings and ZATCA onboarding. / الإعدادات والربط مع الهيئة. */
 export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string }> }) {
   const sp = await searchParams;
-  const [s, egs] = await Promise.all([api<Settings>("/v1/settings", { returnTo: "/settings" }), api<{ status: string; environment: string; name: string } | null>("/v1/egs", { returnTo: "/settings" })]);
+  const [s, egs, keys] = await Promise.all([
+    api<Settings>("/v1/settings", { returnTo: "/settings" }), api<{ status: string; environment: string; name: string } | null>("/v1/egs", { returnTo: "/settings" }),
+    tryApi<{ items: { id: string; name: string; prefix: string; lastUsedAt: string | null; revokedAt: string | null; createdAt: string }[] }>("/v1/api-keys", "/settings"),
+  ]);
   return (
     <Shell active="/settings" title="الإعدادات">
       <Flash {...msg(sp)} />
@@ -62,6 +68,21 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
           </form>
         </Card>
       </div>
+      <Card title="مفاتيح الربط مع نقاط البيع والمتاجر وأنظمة ERP" className="mt-6">
+        {!keys.ok ? <Locked code={keys.code} /> : (<>
+          <p className="mb-3 text-sm text-slate-600">يستخدم النظام الخارجي المفتاح لإصدار الفواتير عبر <code dir="ltr">POST /v1/invoices</code> بترويسة <code dir="ltr">Authorization: Bearer ak_live_…</code>. المفتاح مقصور على مسارات الفواتير.</p>
+          <Table head={["الاسم", "المفتاح", "آخر استخدام", "الحالة", ""]} empty={keys.data.items.length === 0}>
+            {keys.data.items.map((k) => (
+              <tr key={k.id}>
+                <td>{k.name}</td><td className="num">{k.prefix}…</td><td>{k.lastUsedAt ? date(k.lastUsedAt) : "—"}</td>
+                <td>{k.revokedAt ? <span className="text-rose-700">ملغى</span> : "فعّال"}</td>
+                <td>{!k.revokedAt && <form action={revokeApiKeyAction}><input type="hidden" name="id" value={k.id} /><button className="text-xs text-rose-700 hover:underline">إلغاء</button></form>}</td>
+              </tr>
+            ))}
+          </Table>
+          <NewApiKey />
+        </>)}
+      </Card>
     </Shell>
   );
 }

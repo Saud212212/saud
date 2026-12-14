@@ -1,52 +1,81 @@
 # AutoComply.sa — منصة أتمتة الامتثال للمنشآت السعودية
 
-Monorepo (Turborepo + pnpm) for the AutoComply compliance-automation SaaS.
-**Status: foundation / MVP core.** Covers steps 1–6 of the build plan: monorepo, multi-tenant
-schema, auth + subscriptions, ZATCA Phase 2 e-invoicing engine, payments, and the dashboard.
+Monorepo (Turborepo + pnpm) for the AutoComply compliance-automation SaaS: all eight modules of
+the product spec, a web dashboard (Arabic, RTL), a mobile app (Expo) and a background worker.
+
+## Modules / الوحدات
+
+| # | Module | What runs today | Needs an outside agreement or licence |
+|---|---|---|---|
+| 1 | **E-invoicing (ZATCA Phase 2)** | UBL 2.1, invoice hash, ICV/PIH chain (row-locked, tested under concurrency), ECDSA secp256k1 XAdES stamp, QR tags 1–9, tax/simplified invoices + credit/debit notes, reporting & clearance, **retry worker** (24h window, back-off), **production activation** (compliance samples → production CSID), printable invoice with QR, signed XML archive, rejection hints, **integration API keys** for POS/ERP | Official SDK validation (`fatoora -validate`) and a real OTP |
+| 2 | **Tax & zakat** | VAT return draft (boxes 1–16) from invoices + purchases, corrections limit, carried-forward credit, what-if simulator, input-VAT deductibility, purchase capture from **ZATCA QR** or **OCR (Tesseract ara+eng)**, withholding tax (Art. 68 rates, treaty relief, due dates), zakat base estimate, deadline reminders 15/7/3/1 | Filing itself stays on the ZATCA portal |
+| 3 | **GOSI** | Contributions with the **2024 Social Insurance Law** schedule (9% → 11% by July 2028 for first-time Saudis from 3 July 2024) and the legacy table, CSV contributions file, paid-vs-registered wage mismatches, end-of-service (Art. 84/85) | Registering employees at GOSI by API (GOSI has no public API) |
+| 4 | **Nitaqat** | Weighted Saudization (≥4,000 = 1, 3,000–3,999 = ½, disabled ×4 up to 10%, GCC = Saudi), bands from Qiwa thresholds (fixed or `a·ln(n)+b`), hires needed / buffer, simulator, downgrade **prediction** from scheduled departures, recommendations | Band thresholds come from the establishment's Qiwa page |
+| 5 | **WPS** | Payroll runs (draft → approved → paid), IBAN mod-97 + ID checks block approval, salary file (generic CSV; bank templates plug in as formatters), late-salary alerts | Upload via Mudad / the employer's bank |
+| 6 | **Payments & banking** | Moyasar hosted checkout + webhooks, bank-statement CSV import (Arabic/English headers), **auto-reconciliation** that records payments, receivables ageing, 8-week cash-flow projection and low-balance alert, Open Banking port | SAMA-licensed account-information provider; SADAD / SARIE / split payments need payment licences |
+| 7 | **Licences** | CR, chamber, Balady, civil defence + iqamas and work permits from employee records; alerts at 90/60/30/15/7/1 days | Automatic renewal (no government APIs) |
+| 8 | **AI brain** | Grounded Arabic assistant (OpenAI-compatible, GPT-4o by default; falls back to the cited knowledge base without a key), invoice error/anomaly detection, risk predictions, legal savings opportunities, OCR, cross-module **compliance health score** | — |
+
+Cross-module: unified alerts, daily alert digest to a tenant webhook (SSRF-checked), plan gating
+(Basic / Professional / Enterprise), RBAC (Owner/Admin/Accountant/HR/Viewer), append-only audit log.
 
 ## Layout
 
 | Path | What it is |
 |---|---|
-| `packages/compliance-core` | Money in integer halalas, VAT 15% (line rounding, category breakdown), GOSI, end-of-service (Labor Law Art. 84/85), zakat estimate, filing deadlines & reminders (15/7/3/1 days) |
-| `packages/zatca` | Fatoora Phase 2: UBL 2.1 XML, invoice hash, ICV/PIH chain, ECDSA secp256k1 + XAdES signature, QR TLV tags 1–9, CSR config, API client (compliance / reporting / clearance) |
-| `packages/auth` | scrypt passwords, HS256 access JWT, RBAC (Owner/Admin/Accountant/HR/Viewer), plans & entitlements |
-| `packages/payments` | Provider port, Moyasar adapter (hosted checkout → PCI SAQ-A scope), webhook auth, auto-reconciliation, 0.5% fee |
-| `packages/db` | Prisma 7 schema (multi-tenant), migrations incl. PostgreSQL Row-Level Security |
-| `apps/api` | Fastify 5 API: signup/login/refresh rotation, invoices, payment links, webhooks, dashboard, calculators, ZATCA onboarding |
-| `apps/web` | Next.js 16 RTL Arabic dashboard (BFF: tokens only in httpOnly cookies) |
+| `packages/compliance-core` | Money in halalas; VAT, VAT return, WHT, zakat, GOSI (2024 law), Nitaqat, WPS, licences, cash flow, deadlines |
+| `packages/zatca` | Fatoora Phase 2: UBL, hash, chain, signer, QR, CSR, API client |
+| `packages/ai` | Anomalies, predictions, savings, OCR + QR capture, knowledge base, assistant |
+| `packages/auth` | scrypt, JWT, RBAC, plans & entitlements |
+| `packages/payments` | Provider port, Moyasar, reconciliation, platform fee |
+| `packages/db` | Prisma 7 schema + SQL migrations with Row-Level Security on every tenant table |
+| `apps/api` | Fastify 5 API (`src/server.ts`) and BullMQ worker (`src/worker.ts`) |
+| `apps/web` | Next.js 16 dashboard (BFF: tokens only in httpOnly cookies), PWA manifest |
+| `apps/mobile` | Expo (SDK 58) app: sign-in, compliance overview & alerts, invoices, assistant |
+| `infra/` | Dockerfile + docker-compose (Postgres, Redis, migrate, api, worker, web) |
+| `.github/workflows/autocomply.yml` | CI: type checks, all tests on Postgres + Redis, dependency audit |
 
 ## Multi-tenancy (two layers)
-1. Every repository method takes `tenantId` from the verified JWT only — never from the body.
-2. PostgreSQL RLS (`FORCE ROW LEVEL SECURITY`) on every tenant table; the API's app role is
-   bound per transaction with `set_config('app.tenant_id', …)`. A bug in app code still can't
-   read another tenant's rows (tested against real Postgres). `audit_logs` is append-only.
+1. Every store method takes `tenantId` from the verified token only — never from the body.
+2. PostgreSQL RLS (`FORCE ROW LEVEL SECURITY`) on every tenant table, bound per transaction with
+   `set_config('app.tenant_id', …)`. Only the worker's cross-tenant listing and key lookup use the
+   owner connection. Tested against real Postgres for every module.
 
 ## Run locally
 ```bash
 pnpm install
-cp .env.example .env          # fill in secrets
+cp .env.example apps/api/.env            # fill in secrets
 pnpm --filter @autocomply/db exec prisma migrate deploy
-pnpm --filter @autocomply/api dev
-pnpm --filter @autocomply/web dev
-# Dev without real ZATCA: ZATCA_OFFLINE=true, then attach the TEST certificate:
+pnpm --filter @autocomply/api dev        # API on :4000
+pnpm --filter @autocomply/api worker     # background jobs (needs Redis)
+pnpm --filter @autocomply/web dev        # dashboard on :3000
+# Dev without ZATCA: ZATCA_OFFLINE=true, then attach the TEST certificate:
 pnpm --filter @autocomply/api dev:onboard <tenantVatNumber>
+# Or everything in containers:
+docker compose -f infra/docker-compose.yml up --build
+# Mobile: set extra.apiUrl in apps/mobile/app.json, then
+pnpm --filter @autocomply/mobile start
 ```
 
 ## Tests
 ```bash
-pnpm test                         # unit + API integration (in-memory store)
-# Against PostgreSQL with RLS (owner role needs BYPASSRLS; app role = autocomply_app):
-TEST_DATABASE_URL_OWNER=... TEST_DATABASE_URL_APP=... pnpm test
+pnpm typecheck && pnpm test
+# Include the PostgreSQL + RLS suites:
+PGHOST=localhost PGUSER=postgres ./scripts/test-db.sh   # prints two export lines
+export TEST_DATABASE_URL_OWNER=… TEST_DATABASE_URL_APP=…
+pnpm test
 ```
+140 tests: engines, ZATCA, AI, auth, payments, mobile client, and the full API suite on both the
+in-memory store and real PostgreSQL with RLS (including concurrent invoice issuance and a BullMQ
+job on a real Redis).
 
 ## Before production — must do
-- **Validate the ZATCA output with the official SDK** (`fatoora -validate`) and pass the
-  compliance-check API with the 6 sample documents. The signer emits canonical XML by
-  construction; the XAdES signed-properties digest is whitespace-sensitive and must be
-  confirmed against the SDK.
-- Production CSID activation endpoint + compliance sample run (client method exists).
-- Retry worker (BullMQ) for `PENDING_RETRY` invoices — simplified invoices must be reported within 24h.
-- Move `SECRETS_KEY` to AWS KMS (Saudi region) envelope encryption.
-- GOSI rate tables: legacy table implemented; add the 2024 Social Insurance Law phased rates for new entrants and verify with GOSI.
-- Not built yet: Nitaqat, WPS (SIF), Open Banking, licensing tracker, AI/OCR, mobile app.
+- **Validate the ZATCA output with the official SDK** (`fatoora -validate`) and run activation
+  against the simulation portal with a real OTP. The XAdES signed-properties digest is
+  whitespace-sensitive and must be confirmed with the SDK.
+- Run a DAST scan (HawkScan / OWASP ZAP) against a staging deployment.
+- Move `SECRETS_KEY` to KMS envelope encryption hosted in-Kingdom; set DB role passwords.
+- Confirm Nitaqat thresholds per customer from Qiwa, and bank salary-file templates per bank.
+- Verify the treaty-country list used for WHT savings hints against ZATCA's current list.
+- Licences/agreements: SAMA (Open Banking, SADAD/SARIE, split payments), GOSI and MHRSD
+  integrations. Until then the platform works from uploaded files and manual entries.

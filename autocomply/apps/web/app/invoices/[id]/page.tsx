@@ -3,6 +3,7 @@ import QRCode from "qrcode";
 import { tryApi } from "@/lib/api";
 import { date, sar, STATUS_AR } from "@/lib/format";
 import { msg } from "@/lib/messages";
+import { zatcaHint } from "@/lib/zatca-hints";
 import { Badge, Card, Field, Select, Submit } from "../../components";
 import { creditNoteAction } from "../../module-actions";
 import { Flash, Shell, Table } from "../../shell";
@@ -74,7 +75,10 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
 
       {inv.zatcaResponse?.errors && inv.zatcaResponse.errors.length > 0 && (
         <Card title="ملاحظات الهيئة" className="mt-6 print:hidden">
-          <ul className="space-y-1 text-sm text-rose-800">{inv.zatcaResponse.errors.map((e, i) => <li key={i}><span className="num">{e.code}</span>: {e.message}</li>)}</ul>
+          <ul className="space-y-2 text-sm text-rose-800">{inv.zatcaResponse.errors.map((e, i) => (
+            <li key={i}><span className="num">{e.code}</span>: <span dir="ltr">{e.message}</span>{zatcaHint(e.message) && <p className="mt-1 text-slate-700">الحل المقترح: {zatcaHint(e.message)}</p>}</li>
+          ))}</ul>
+          <p className="mt-3 text-xs text-slate-500">الفاتورة المرفوضة لا تُعدَّل؛ صحّح البيانات وأصدر فاتورة جديدة.</p>
         </Card>
       )}
 

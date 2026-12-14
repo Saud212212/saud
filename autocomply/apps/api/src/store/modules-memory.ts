@@ -3,7 +3,7 @@ import type { SalesLine } from "@autocomply/compliance-core";
 import type { InvoiceForReview } from "@autocomply/ai";
 import { strip, type MemoryStore } from "./memory.js";
 import {
-  DEFAULT_SETTINGS, MAX_RETRIES, retryBackoffMs, type BankTxData, type BankTxRecord, type EmployeeData, type EmployeeRecord,
+  DEFAULT_SETTINGS, MAX_RETRIES, retryBackoffMs, type ApiKeyRecord, type BankTxData, type BankTxRecord, type EmployeeData, type EmployeeRecord,
   type LicenseData, type LicenseRecord, type ModulesStore, type PayrollItemData, type PayrollRunRecord, type PurchaseData,
   type PurchaseRecord, type SettingsRecord, type SubmissionRecord, type WhtPaymentData, type WhtPaymentRecord,
 } from "./modules-types.js";
@@ -24,6 +24,7 @@ export class MemoryModulesStore implements ModulesStore {
   wht = new Map<string, Owned<WhtPaymentRecord>>();
   bank = new Map<string, Owned<BankTxRecord>>();
   complianceIds = new Map<string, string>();
+  apiKeys = new Map<string, Owned<ApiKeyRecord> & { keyHash: string }>();
 
   constructor(private readonly core: MemoryStore) {}
 
@@ -34,6 +35,27 @@ export class MemoryModulesStore implements ModulesStore {
     const { tenantId: _t, ...rest } = v;
     return rest;
   }
+
+  async createApiKey(t: string, k: { name: string; prefix: string; keyHash: string; createdBy: string | null }) {
+    const rec = { id: randomUUID(), tenantId: t, name: k.name, prefix: k.prefix, keyHash: k.keyHash, lastUsedAt: null, revokedAt: null, createdAt: new Date() };
+    this.apiKeys.set(rec.id, rec);
+    const { tenantId: _t, keyHash: _h, ...pub } = rec;
+    return pub;
+  }
+  async listApiKeys(t: string) {
+    return [...this.apiKeys.values()].filter((k) => k.tenantId === t).map(({ tenantId: _t, keyHash: _h, ...pub }) => pub);
+  }
+  async revokeApiKey(t: string, id: string, now: Date) {
+    const k = this.apiKeys.get(id);
+    if (!k || k.tenantId !== t || k.revokedAt) return false;
+    k.revokedAt = now;
+    return true;
+  }
+  async findApiKey(keyHash: string) {
+    const k = [...this.apiKeys.values()].find((x) => x.keyHash === keyHash);
+    return k ? { id: k.id, tenantId: k.tenantId, revokedAt: k.revokedAt } : null;
+  }
+  async touchApiKey(id: string, now: Date) { const k = this.apiKeys.get(id); if (k) k.lastUsedAt = now; }
 
   async getInvoiceDetail(t: string, id: string) {
     const i = this.core.invoices.get(id);

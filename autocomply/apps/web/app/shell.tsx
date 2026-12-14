@@ -46,7 +46,7 @@ export function Shell({ active, title, actions, children }: { active: string; ti
 
 /** Shown when a section is outside the tenant's plan or role. / عند عدم توفر القسم في الخطة. */
 export function Locked({ code }: { code: string }) {
-  const msg = code === "ENTITLEMENT_FEATURE" ? "هذه الوحدة غير متاحة في خطتك الحالية. رقِّ إلى الخطة الاحترافية لتفعيلها."
+  const msg = code === "ENTITLEMENT_FEATURE" ? "هذه الوحدة غير متاحة في خطتك الحالية. رقِّ خطتك لتفعيلها."
     : code === "ENTITLEMENT_INACTIVE" ? "الاشتراك منتهٍ — جدّد الاشتراك لمتابعة الاستخدام."
     : code === "FORBIDDEN" ? "لا تملك صلاحية الوصول إلى هذا القسم." : "تعذّر تحميل هذا القسم.";
   return <p className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">{msg}</p>;

@@ -21,15 +21,15 @@ export function modulesSuite(name: string, makeStores: () => { store: Store; mod
       return { store, modules, ...ctx };
     };
     const auth = (t: string) => ({ authorization: `Bearer ${t}` });
-    const signup = async (app: FastifyInstance, plan: "BASIC" | "PROFESSIONAL" = "PROFESSIONAL") => {
+    const signup = async (app: FastifyInstance, plan: "BASIC" | "PROFESSIONAL" | "ENTERPRISE" = "PROFESSIONAL") => {
       const body = signupBody();
       const res = await app.inject({ method: "POST", url: "/v1/auth/signup", payload: body });
       expect(res.statusCode).toBe(201);
       const s = res.json() as { accessToken: string; tenantId: string };
-      if (plan === "PROFESSIONAL") {
+      if (plan !== "BASIC") {
         const paid = await app.inject({
           method: "POST", url: "/v1/webhooks/payments", headers: { "content-type": "application/json" },
-          payload: JSON.stringify({ secret_token: WEBHOOK_SECRET, data: { id: `pay_${s.tenantId}`, amount: 114885, status: "paid", metadata: { reference: `sub:${s.tenantId}:PROFESSIONAL` } } }),
+          payload: JSON.stringify({ secret_token: WEBHOOK_SECRET, data: { id: `pay_${s.tenantId}`, amount: plan === "PROFESSIONAL" ? 114885 : 574885, status: "paid", metadata: { reference: `sub:${s.tenantId}:${plan}` } } }),
         });
         expect(paid.json()).toEqual({ ok: true });
       }
@@ -217,6 +217,30 @@ export function modulesSuite(name: string, makeStores: () => { store: Store; mod
       expect((await app.inject({ method: "DELETE", url: `/v1/tax/purchases/${p.id}`, headers: auth(b.accessToken) })).statusCode).toBe(404);
       expect((await app.inject({ method: "GET", url: "/v1/hr/employees", headers: auth(b.accessToken) })).json().items).toHaveLength(0);
       expect((await app.inject({ method: "GET", url: "/v1/licenses", headers: auth(b.accessToken) })).json().rows).toHaveLength(0);
+    });
+
+    it("lets POS/ERP systems issue invoices with scoped, revocable API keys (Enterprise)", async () => {
+      const { app, store } = await setup();
+      const pro = await signup(app);
+      expect((await app.inject({ method: "POST", url: "/v1/api-keys", headers: auth(pro.accessToken), payload: { name: "POS" } })).statusCode).toBe(402);
+      const ent = await signup(app, "ENTERPRISE");
+      await onboardTestEgs(store, ent.tenantId);
+      const created = await app.inject({ method: "POST", url: "/v1/api-keys", headers: auth(ent.accessToken), payload: { name: "نقطة البيع - الفرع الرئيسي" } });
+      expect(created.statusCode).toBe(201);
+      const { key, id } = created.json() as { key: string; id: string };
+      expect(key).toMatch(/^ak_live_[A-Za-z0-9_-]{43}$/);
+      const listed = (await app.inject({ method: "GET", url: "/v1/api-keys", headers: auth(ent.accessToken) })).json().items;
+      expect(listed[0]).not.toHaveProperty("keyHash");
+      expect(listed[0].prefix).toBe(key.slice(0, 14));
+      const inv = await app.inject({ method: "POST", url: "/v1/invoices", headers: auth(key), payload: { profile: "simplified", lines: [{ name: "قهوة", quantity: 2, unitPrice: "12.00" }] } });
+      expect(inv.statusCode).toBe(201);
+      expect(inv.json()).toMatchObject({ status: "REPORTED", totalInclVat: 2760 });
+      expect((await app.inject({ method: "GET", url: "/v1/hr/employees", headers: auth(key) })).json().error).toBe("API_KEY_SCOPE");
+      expect((await app.inject({ method: "GET", url: "/v1/api-keys", headers: auth(key) })).statusCode).toBe(403);
+      expect((await app.inject({ method: "GET", url: "/v1/invoices", headers: auth("ak_live_" + "x".repeat(43)) })).statusCode).toBe(401);
+      expect((await app.inject({ method: "DELETE", url: `/v1/api-keys/${id}`, headers: auth(pro.accessToken) })).statusCode).toBe(402);
+      expect((await app.inject({ method: "DELETE", url: `/v1/api-keys/${id}`, headers: auth(ent.accessToken) })).statusCode).toBe(204);
+      expect((await app.inject({ method: "GET", url: "/v1/invoices", headers: auth(key) })).json().error).toBe("INVALID_API_KEY");
     });
 
     it("keeps the ICV/PIH chain intact under concurrent issuance", async () => {

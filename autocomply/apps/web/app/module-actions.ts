@@ -218,3 +218,19 @@ export async function chatAction(prev: ChatState, f: FormData): Promise<ChatStat
     return { ...prev, error: code(e) };
   }
 }
+
+// ---- Integration API keys / مفاتيح الربط ----
+export interface KeyState { error?: string; key?: string }
+
+export async function createApiKeyAction(_: KeyState, f: FormData): Promise<KeyState> {
+  try {
+    const r = await api<{ key: string }>("/v1/api-keys", { method: "POST", returnTo: "/settings", body: { name: s(f, "name") } });
+    return { key: r.key };
+  } catch (e) {
+    return { error: code(e) };
+  }
+}
+
+export async function revokeApiKeyAction(f: FormData) {
+  await run("/settings", "KEY_REVOKED", () => api(`/v1/api-keys/${s(f, "id")}`, { method: "DELETE", returnTo: "/settings" }));
+}

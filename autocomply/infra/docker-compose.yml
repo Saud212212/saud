@@ -1,0 +1,46 @@
+# Local full stack: PostgreSQL 16 (RLS), Redis 7, migrations, API, worker, web.
+# تشغيل المنصة كاملة محلياً.
+# Usage: cp ../.env.example .env && edit secrets, then: docker compose -f infra/docker-compose.yml up --build
+name: autocomply
+x-app: &app
+  build: { context: .., dockerfile: infra/docker/node.Dockerfile }
+  env_file: ../.env
+  environment:
+    DATABASE_URL_SYSTEM: postgresql://autocomply_owner:owner_dev_pw@db:5432/autocomply
+    DATABASE_URL_APP: postgresql://autocomply_app:app_dev_pw@db:5432/autocomply
+    DATABASE_URL: postgresql://autocomply_owner:owner_dev_pw@db:5432/autocomply
+    REDIS_URL: redis://redis:6379
+    API_URL: http://api:4000
+  depends_on:
+    db: { condition: service_healthy }
+    redis: { condition: service_started }
+
+services:
+  db:
+    image: postgres:16
+    environment: { POSTGRES_PASSWORD: postgres }
+    volumes: [db:/var/lib/postgresql/data, ./docker/init-roles.sql:/docker-entrypoint-initdb.d/00-roles.sql:ro]
+    healthcheck: { test: ["CMD", "pg_isready", "-U", "postgres"], interval: 5s, retries: 20 }
+  redis:
+    image: redis:7
+  migrate:
+    <<: *app
+    command: ["pnpm", "--filter", "@autocomply/db", "exec", "prisma", "migrate", "deploy"]
+    restart: "no"
+  api:
+    <<: *app
+    command: ["pnpm", "--filter", "@autocomply/api", "start"]
+    ports: ["4000:4000"]
+    depends_on: { migrate: { condition: service_completed_successfully } }
+  worker:
+    <<: *app
+    command: ["pnpm", "--filter", "@autocomply/api", "worker"]
+    depends_on: { migrate: { condition: service_completed_successfully } }
+  web:
+    <<: *app
+    command: ["pnpm", "--filter", "@autocomply/web", "start"]
+    ports: ["3000:3000"]
+    depends_on: { api: { condition: service_started } }
+
+volumes:
+  db: {}

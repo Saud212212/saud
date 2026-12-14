@@ -19,6 +19,7 @@ export const OK_AR: Record<string, string> = {
   STATEMENT_IMPORTED: "تم استيراد كشف الحساب.",
   RECONCILED: "تمت المطابقة التلقائية وتسجيل المدفوعات المطابقة.",
   NOTE_ISSUED: "تم إصدار الإشعار وإرساله للهيئة.",
+  KEY_REVOKED: "تم إلغاء مفتاح الربط.",
 };
 
 export const ERROR_AR: Record<string, string> = {

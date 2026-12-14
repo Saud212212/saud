@@ -144,7 +144,15 @@ export interface InvoiceDetail {
   lines: { name: string; quantity: number; unitPrice: number; discount: number; category: VatCategory; vatRateBp: number; netAmount: number; vatAmount: number }[];
 }
 
+export interface ApiKeyRecord { id: string; name: string; prefix: string; lastUsedAt: Date | null; revokedAt: Date | null; createdAt: Date }
+
 export interface ModulesStore {
+  createApiKey(tenantId: string, k: { name: string; prefix: string; keyHash: string; createdBy: string | null }): Promise<ApiKeyRecord>;
+  listApiKeys(tenantId: string): Promise<ApiKeyRecord[]>;
+  revokeApiKey(tenantId: string, id: string, now: Date): Promise<boolean>;
+  /** System scope: resolve a presented key (by hash) to its tenant. / نطاق النظام. */
+  findApiKey(keyHash: string): Promise<{ id: string; tenantId: string; revokedAt: Date | null } | null>;
+  touchApiKey(id: string, now: Date): Promise<void>;
   getInvoiceDetail(tenantId: string, invoiceId: string): Promise<InvoiceDetail | null>;
   getSettings(tenantId: string): Promise<SettingsRecord>;
   updateSettings(tenantId: string, patch: Partial<SettingsRecord>): Promise<SettingsRecord>;
