@@ -1,0 +1,32 @@
+# Background jobs (ZATCA retries within the 24-hour reporting window, daily alerts). Two replicas:
+# BullMQ hands each job to one worker only. / العامل الخلفي: كل مهمة تُنفَّذ مرة واحدة.
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: autocomply-worker, labels: { app: autocomply-worker } }
+spec:
+  replicas: 2
+  revisionHistoryLimit: 5
+  selector: { matchLabels: { app: autocomply-worker } }
+  template:
+    metadata: { labels: { app: autocomply-worker } }
+    spec:
+      serviceAccountName: autocomply-worker
+      terminationGracePeriodSeconds: 60
+      securityContext: { runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: worker
+          image: autocomply
+          workingDir: /app/apps/api
+          command: ["node_modules/.bin/tsx", "src/worker.ts"]
+          envFrom: [{ configMapRef: { name: autocomply-config } }, { secretRef: { name: autocomply-env } }]
+          resources: { requests: { cpu: 200m, memory: 384Mi }, limits: { memory: 1Gi } }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ["ALL"] } }
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+      volumes: [{ name: tmp, emptyDir: { sizeLimit: 512Mi } }]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: autocomply-worker }
+spec:
+  minAvailable: 1
+  selector: { matchLabels: { app: autocomply-worker } }

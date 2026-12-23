@@ -1,0 +1,38 @@
+# Production overlay: replace every <...> value, then
+#   kubectl apply -k infra/k8s/overlays/prod
+#   kubectl -n autocomply wait --for=condition=complete job/autocomply-migrate --timeout=10m
+# طبقة الإنتاج: استبدل القيم بين <...> ثم طبّقها.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+images:
+  - name: autocomply
+    newName: <account>.dkr.ecr.<saudi-region-code>.amazonaws.com/autocomply # terraform output ecr_repository_url
+    newTag: <git-sha> # immutable tags only
+configMapGenerator:
+  - name: autocomply-config
+    behavior: merge
+    literals:
+      - PUBLIC_APP_URL=https://app.autocomply.sa
+      - PUBLIC_API_URL=https://api.autocomply.sa
+      - CORS_ORIGINS=https://app.autocomply.sa
+      - ARCHIVE_BUCKET=<terraform output archive_bucket>
+      - ARCHIVE_REGION=<saudi-region-code>
+patches:
+  - target: { kind: SecretStore, name: aws }
+    patch: |-
+      - op: replace
+        path: /spec/provider/aws/region
+        value: <saudi-region-code>
+  - target: { kind: Ingress, name: autocomply }
+    patch: |-
+      - op: replace
+        path: /spec/rules/0/host
+        value: app.autocomply.sa
+      - op: replace
+        path: /spec/rules/1/host
+        value: api.autocomply.sa
+      - op: add
+        path: /metadata/annotations/alb.ingress.kubernetes.io~1certificate-arn
+        value: <acm-certificate-arn>

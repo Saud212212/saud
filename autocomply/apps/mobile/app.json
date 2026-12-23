@@ -1,0 +1,17 @@
+{
+  "expo": {
+    "name": "AutoComply",
+    "slug": "autocomply",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "ios": { "bundleIdentifier": "sa.autocomply.app", "supportsTablet": true },
+    "android": { "package": "sa.autocomply.app" },
+    "extra": {
+      "supportsRTL": true,
+      "forcesRTL": true,
+      "apiUrl": "https://api.autocomply.sa",
+      "brandName": "AutoComply"
+    }
+  }
+}

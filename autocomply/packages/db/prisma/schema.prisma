@@ -1,0 +1,639 @@
+// AutoComply.sa — multi-tenant schema (shared database, tenant_id on every tenant-owned row,
+// enforced twice: in the repository layer AND by PostgreSQL Row-Level Security; see migrations/0000_rls).
+// مخطط متعدد المنشآت: عمود tenant_id في كل جدول + سياسات أمان على مستوى الصف.
+// All money columns are BIGINT halalas (1 SAR = 100). / جميع المبالغ بالهللة.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../generated"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  OWNER
+  ADMIN
+  ACCOUNTANT
+  HR
+  VIEWER
+}
+
+enum PlanId {
+  BASIC
+  PROFESSIONAL
+  ENTERPRISE
+}
+
+enum SubscriptionStatus {
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  CANCELED
+}
+
+enum ZatcaEnvironment {
+  sandbox
+  simulation
+  production
+}
+
+enum EgsStatus {
+  PENDING_ONBOARDING
+  COMPLIANCE
+  ACTIVE
+  REVOKED
+}
+
+enum InvoiceProfile {
+  standard
+  simplified
+}
+
+enum InvoiceKind {
+  invoice
+  credit_note
+  debit_note
+}
+
+enum InvoiceStatus {
+  SIGNED
+  REPORTED
+  CLEARED
+  REJECTED
+  PENDING_RETRY
+}
+
+enum VatCategory {
+  S
+  Z
+  E
+  O
+}
+
+enum PaymentStatus {
+  INITIATED
+  PAID
+  FAILED
+  REFUNDED
+  VOIDED
+}
+
+enum Nationality {
+  SAUDI
+  NON_SAUDI
+}
+
+enum PurchaseType {
+  DOMESTIC
+  IMPORT_CUSTOMS
+  IMPORT_REVERSE_CHARGE
+}
+
+enum PayrollStatus {
+  DRAFT
+  APPROVED
+  PAID
+}
+
+enum LicenseType {
+  COMMERCIAL_REGISTRATION
+  CHAMBER
+  MUNICIPALITY
+  CIVIL_DEFENSE
+  IQAMA
+  WORK_PERMIT
+  OTHER
+}
+
+model Tenant {
+  id               String   @id @default(uuid()) @db.Uuid
+  legalNameAr      String
+  legalNameEn      String?
+  vatNumber        String   @unique @db.VarChar(15)
+  crNumber         String?  @db.VarChar(10)
+  street           String
+  buildingNumber   String   @db.VarChar(4)
+  citySubdivision  String
+  city             String
+  postalZone       String   @db.VarChar(5)
+  fiscalYearEnd    String   @default("12-31") @db.VarChar(5)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  memberships  Membership[]
+  subscription Subscription?
+  customers    Customer[]
+  egsUnits     EgsUnit[]
+  invoices     Invoice[]
+  payments     Payment[]
+  employees    Employee[]
+  auditLogs    AuditLog[]
+  settings     TenantSettings?
+  purchases    Purchase[]
+  payrollRuns  PayrollRun[]
+  licenses     License[]
+  whtPayments  WhtPayment[]
+  bankTxns     BankTransaction[]
+  apiKeys      ApiKey[]
+  storeConnections StoreConnection[]
+  storeOrders      StoreOrder[]
+  addonOrders      AddonOrder[]
+
+  @@map("tenants")
+}
+
+model User {
+  id           String    @id @default(uuid()) @db.Uuid
+  email        String    @unique
+  passwordHash String
+  fullName     String
+  locale       String    @default("ar")
+  lastLoginAt  DateTime?
+  /// TOTP two-factor auth: AES-GCM encrypted base32 secret (pending until totpEnabledAt is set).
+  totpSecretEnc      String?
+  totpEnabledAt      DateTime?
+  /// Last accepted TOTP step; codes at or before it are refused (no replay). / منع إعادة الاستخدام.
+  totpLastStep       Int?
+  /// SHA-256 hashes of unused recovery codes. / رموز الاسترداد غير المستخدمة (مجزأة).
+  recoveryCodeHashes String[]  @default([])
+  createdAt    DateTime  @default(now())
+
+  memberships Membership[]
+  sessions    Session[]
+
+  @@map("users")
+}
+
+model Membership {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @db.Uuid
+  userId    String   @db.Uuid
+  role      Role
+  createdAt DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, userId])
+  @@index([userId])
+  @@map("memberships")
+}
+
+/// Refresh-token sessions. Only the SHA-256 of the token is stored. / تُخزَّن تجزئة الرمز فقط.
+model Session {
+  id               String    @id @default(uuid()) @db.Uuid
+  userId           String    @db.Uuid
+  tenantId         String    @db.Uuid
+  refreshTokenHash String    @unique
+  expiresAt        DateTime
+  revokedAt        DateTime?
+  userAgent        String?
+  ip               String?
+  createdAt        DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+model Subscription {
+  id                 String             @id @default(uuid()) @db.Uuid
+  tenantId           String             @unique @db.Uuid
+  planId             PlanId
+  status             SubscriptionStatus
+  currentPeriodEnd   DateTime
+  providerCustomerId String?
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@map("subscriptions")
+}
+
+model Customer {
+  id               String   @id @default(uuid()) @db.Uuid
+  tenantId         String   @db.Uuid
+  registrationName String
+  vatNumber        String?  @db.VarChar(15)
+  otherIdScheme    String?
+  otherIdValue     String?
+  street           String?
+  buildingNumber   String?
+  citySubdivision  String?
+  city             String?
+  postalZone       String?
+  countryCode      String   @default("SA") @db.VarChar(2)
+  createdAt        DateTime @default(now())
+
+  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  invoices Invoice[]
+
+  @@index([tenantId])
+  @@map("customers")
+}
+
+/// E-invoice generation solution unit (a device/branch registered with ZATCA).
+/// Private key and CSID secret are envelope-encrypted (AES-256-GCM, key in KMS). / مشفّرة.
+model EgsUnit {
+  id                String           @id @default(uuid()) @db.Uuid
+  tenantId          String           @db.Uuid
+  name              String
+  environment       ZatcaEnvironment
+  status            EgsStatus        @default(PENDING_ONBOARDING)
+  certificate       String?
+  csidSecretEnc     String?
+  privateKeyEnc     String?
+  /// Invoice chain: last ICV and last invoice hash. Advanced with SELECT ... FOR UPDATE.
+  lastIcv           Int              @default(0)
+  lastInvoiceHash   String
+  /// Kept to exchange the compliance CSID for the production CSID. / لطلب شهادة الإنتاج.
+  complianceRequestId String?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  invoices Invoice[]
+
+  @@index([tenantId])
+  @@map("egs_units")
+}
+
+model Invoice {
+  id                String         @id @default(uuid()) @db.Uuid
+  tenantId          String         @db.Uuid
+  egsUnitId         String         @db.Uuid
+  customerId        String?        @db.Uuid
+  number            String
+  uuid              String         @unique @db.Uuid
+  profile           InvoiceProfile
+  kind              InvoiceKind
+  status            InvoiceStatus
+  icv               Int
+  invoiceHash       String
+  previousHash      String
+  billingReference  String?
+  noteReason        String?
+  totalExclVat      BigInt
+  totalVat          BigInt
+  totalInclVat      BigInt
+  amountPaid        BigInt         @default(0)
+  /// Signed (or ZATCA-cleared) XML. Kept 7 years (the law requires at least 6): the database refuses to
+  /// delete a younger invoice or change the XML once cleared/reported. / تُحفظ 7 سنوات ولا تُعدَّل بعد الاعتماد.
+  xml               String
+  qr                String
+  zatcaResponse     Json?
+  submittedAt       DateTime?
+  retryCount        Int            @default(0)
+  lastRetryAt       DateTime?
+  issuedAt          DateTime
+  /// Copied to the write-once archive (S3 Object Lock) at this time, under archiveKey. / وقت النسخ إلى الأرشيف.
+  archivedAt        DateTime?
+  archiveKey        String?
+  createdAt         DateTime       @default(now())
+
+  tenant   Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  egsUnit  EgsUnit       @relation(fields: [egsUnitId], references: [id], onDelete: Restrict)
+  customer Customer?     @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  lines    InvoiceLine[]
+  payments Payment[]
+
+  @@unique([tenantId, number])
+  @@unique([egsUnitId, icv])
+  @@index([tenantId, issuedAt])
+  @@index([tenantId, status])
+  @@index([status, issuedAt])
+  @@map("invoices")
+}
+
+model InvoiceLine {
+  id                  String      @id @default(uuid()) @db.Uuid
+  tenantId            String      @db.Uuid
+  invoiceId           String      @db.Uuid
+  position            Int
+  name                String
+  quantity            Decimal     @db.Decimal(18, 6)
+  unitCode            String      @default("PCE")
+  unitPrice           BigInt
+  discount            BigInt      @default(0)
+  category            VatCategory
+  vatRateBp           Int
+  exemptionReasonCode String?
+  netAmount           BigInt
+  vatAmount           BigInt
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@unique([invoiceId, position])
+  @@map("invoice_lines")
+}
+
+model Payment {
+  id                String        @id @default(uuid()) @db.Uuid
+  tenantId          String        @db.Uuid
+  invoiceId         String?       @db.Uuid
+  provider          String
+  providerPaymentId String
+  status            PaymentStatus
+  amount            BigInt
+  platformFee       BigInt        @default(0)
+  method            String?
+  receivedAt        DateTime
+  createdAt         DateTime      @default(now())
+
+  tenant  Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  invoice Invoice? @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+
+  @@unique([provider, providerPaymentId])
+  @@index([tenantId, receivedAt])
+  @@map("payments")
+}
+
+/// Processed webhook ids, for idempotency. / لمنع تكرار معالجة الإشعارات.
+model WebhookEvent {
+  id         String   @id
+  provider   String
+  receivedAt DateTime @default(now())
+
+  @@map("webhook_events")
+}
+
+model Employee {
+  id               String      @id @default(uuid()) @db.Uuid
+  tenantId         String      @db.Uuid
+  fullName         String
+  nationality      Nationality
+  nationalId       String?
+  gosiNumber       String?
+  basicWage        BigInt
+  housingAllowance BigInt      @default(0)
+  hireDate         DateTime
+  iqamaExpiry      DateTime?
+  terminatedAt     DateTime?
+  createdAt        DateTime    @default(now())
+  otherAllowances  BigInt      @default(0)
+  iban             String?     @db.VarChar(34)
+  jobTitle         String?
+  /// Wage registered at GOSI (may differ from payroll → flagged). / الأجر المسجل في التأمينات.
+  gosiRegisteredWage      BigInt?
+  gosiFirstRegisteredAt   DateTime?
+  gosiHadPriorContribution Boolean @default(false)
+  gccNational      Boolean     @default(false)
+  disabled         Boolean     @default(false)
+  ftePct           Int         @default(100)
+  workPermitExpiry DateTime?
+  contractEndDate  DateTime?
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@map("employees")
+}
+
+/// Append-only audit trail (UPDATE/DELETE revoked from the app role in 0000_rls). / سجل تدقيق غير قابل للتعديل.
+model AuditLog {
+  id          String   @id @default(uuid()) @db.Uuid
+  tenantId    String   @db.Uuid
+  actorUserId String?  @db.Uuid
+  action      String
+  entity      String
+  entityId    String?
+  ip          String?
+  metadata    Json?
+  at          DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, at])
+  @@map("audit_logs")
+}
+
+/// Per-tenant compliance settings. / إعدادات الامتثال للمنشأة.
+model TenantSettings {
+  tenantId           String   @id @db.Uuid
+  vatFrequency       String   @default("QUARTERLY")
+  zakatCalendar      String   @default("GREGORIAN")
+  /// Nitaqat band floors copied from Qiwa (fixed % or {a,b} log form). / حدود النطاقات من قوى.
+  nitaqatThresholds  Json?
+  nitaqatActivity    String?
+  salaryDueDay       Int      @default(1)
+  molEstablishmentId String?
+  alertWebhookUrl    String?
+  bankOpeningBalance BigInt   @default(0)
+  bankBalanceAt      DateTime?
+  updatedAt          DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@map("tenant_settings")
+}
+
+/// Purchases / expenses carrying input VAT. / المشتريات وضريبة المدخلات.
+model Purchase {
+  id                String       @id @default(uuid()) @db.Uuid
+  tenantId          String       @db.Uuid
+  supplierName      String
+  supplierVatNumber String?      @db.VarChar(15)
+  invoiceNumber     String?
+  issueDate         DateTime
+  type              PurchaseType @default(DOMESTIC)
+  category          VatCategory  @default(S)
+  netAmount         BigInt
+  vatAmount         BigInt
+  deductible        Boolean      @default(true)
+  source            String       @default("MANUAL")
+  createdAt         DateTime     @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, issueDate])
+  @@map("purchases")
+}
+
+model PayrollRun {
+  id        String        @id @default(uuid()) @db.Uuid
+  tenantId  String        @db.Uuid
+  period    String        @db.VarChar(7)
+  status    PayrollStatus @default(DRAFT)
+  paidAt    DateTime?
+  createdAt DateTime      @default(now())
+
+  tenant Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  items  PayrollItem[]
+
+  @@unique([tenantId, period])
+  @@map("payroll_runs")
+}
+
+model PayrollItem {
+  id              String @id @default(uuid()) @db.Uuid
+  tenantId        String @db.Uuid
+  runId           String @db.Uuid
+  employeeId      String @db.Uuid
+  fullName        String
+  idNumber        String
+  iban            String
+  basic           BigInt
+  housing         BigInt
+  otherAllowances BigInt
+  deductions      BigInt
+  net             BigInt
+
+  run PayrollRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@index([runId])
+  @@map("payroll_items")
+}
+
+model License {
+  id        String      @id @default(uuid()) @db.Uuid
+  tenantId  String      @db.Uuid
+  type      LicenseType
+  name      String
+  number    String?
+  issuer    String?
+  expiresAt DateTime
+  notes     String?
+  createdAt DateTime    @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, expiresAt])
+  @@map("licenses")
+}
+
+/// Payments to non-residents subject to withholding tax. / مدفوعات خاضعة لضريبة الاستقطاع.
+model WhtPayment {
+  id           String   @id @default(uuid()) @db.Uuid
+  tenantId     String   @db.Uuid
+  payeeName    String
+  country      String   @db.VarChar(2)
+  type         String
+  relatedParty Boolean  @default(false)
+  treatyRateBp Int?
+  amount       BigInt
+  tax          BigInt
+  paidAt       DateTime
+  createdAt    DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, paidAt])
+  @@map("wht_payments")
+}
+
+/// Bank statement lines (imported file or licensed Open Banking feed). / حركات الحساب البنكي.
+model BankTransaction {
+  id               String   @id @default(uuid()) @db.Uuid
+  tenantId         String   @db.Uuid
+  bookedAt         DateTime
+  amount           BigInt
+  description      String
+  reference        String?
+  externalId       String
+  matchedInvoiceId String?  @db.Uuid
+  source           String   @default("IMPORT")
+  createdAt        DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, externalId])
+  @@index([tenantId, bookedAt])
+  @@map("bank_transactions")
+}
+
+/// Integration API keys (POS / e-commerce / ERP). Only the SHA-256 of the key is stored.
+/// مفاتيح الربط مع أنظمة نقاط البيع والمتاجر؛ تُخزَّن تجزئة المفتاح فقط.
+model ApiKey {
+  id         String    @id @default(uuid()) @db.Uuid
+  tenantId   String    @db.Uuid
+  name       String
+  prefix     String    @db.VarChar(16)
+  keyHash    String    @unique
+  createdBy  String?   @db.Uuid
+  lastUsedAt DateTime?
+  revokedAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@map("api_keys")
+}
+
+/// E-commerce store connections (Salla, Zid): paid orders become simplified invoices.
+/// ربط المتاجر الإلكترونية: الطلبات المدفوعة تتحول إلى فواتير مبسطة.
+model StoreConnection {
+  id              String    @id @default(uuid()) @db.Uuid
+  tenantId        String    @db.Uuid
+  platform        String    @db.VarChar(16)
+  name            String
+  /// Salla merchant id / Zid store id, checked against each webhook when known.
+  externalStoreId String?
+  /// AES-GCM encrypted webhook secret (Salla signing secret / Zid basic-auth password).
+  secretEnc       String
+  lastEventAt     DateTime?
+  createdAt       DateTime  @default(now())
+
+  tenant Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  orders StoreOrder[]
+
+  @@index([tenantId])
+  @@map("store_connections")
+}
+
+model StoreOrder {
+  id              String    @id @default(uuid()) @db.Uuid
+  tenantId        String    @db.Uuid
+  connectionId    String    @db.Uuid
+  externalOrderId String
+  orderNumber     String?
+  /// PROCESSING | ISSUED | WAITING | REVIEW | FAILED
+  status          String    @db.VarChar(16)
+  reason          String?
+  invoiceId       String?   @db.Uuid
+  updatedAt       DateTime  @updatedAt
+  createdAt       DateTime  @default(now())
+
+  tenant     Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  connection StoreConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@unique([connectionId, externalOrderId])
+  @@index([tenantId, createdAt])
+  @@map("store_orders")
+}
+
+/// Add-on purchases: consulting hours, paid reports, courses. / مشتريات الخدمات الإضافية.
+model AddonOrder {
+  id                String    @id @default(uuid()) @db.Uuid
+  tenantId          String    @db.Uuid
+  userId            String?   @db.Uuid
+  product           String    @db.VarChar(16)
+  sku               String    @db.VarChar(40)
+  quantity          Int
+  unitPrice         BigInt
+  /// Charged amount, VAT included. / المبلغ شاملاً الضريبة.
+  amount            BigInt
+  /// PENDING | PAID | SCHEDULED | FULFILLED | CANCELED
+  status            String    @db.VarChar(16)
+  /// What the customer asked for (topic, preferred times, report period, attendee names).
+  details           Json
+  /// Delivered result (the frozen report). / النتيجة المسلّمة.
+  result            Json?
+  /// Operations note shown to the customer (session link and time, course dates). / ملاحظة فريق التشغيل.
+  opsNote           String?
+  providerPaymentId String?
+  paidAt            DateTime?
+  fulfilledAt       DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, createdAt])
+  @@index([status, product])
+  @@map("addon_orders")
+}

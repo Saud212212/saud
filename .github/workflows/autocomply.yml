@@ -1,0 +1,65 @@
+# CI for AutoComply: type checks and all tests, including the API suite against PostgreSQL with
+# Row-Level Security and the BullMQ worker against Redis.
+name: autocomply
+on:
+  push:
+    paths: ["autocomply/**", ".github/workflows/autocomply.yml"]
+  pull_request:
+    paths: ["autocomply/**", ".github/workflows/autocomply.yml"]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: autocomply } }
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: postgres }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 20
+    env:
+      PGHOST: localhost
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      TURBO_TELEMETRY_DISABLED: "1"
+      # Like Amazon RDS: the system role has no BYPASSRLS and uses the system_access policy.
+      TEST_OWNER_BYPASSRLS: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: 10.28.0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm, cache-dependency-path: autocomply/pnpm-lock.yaml }
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends redis-server tesseract-ocr tesseract-ocr-ara
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @autocomply/db exec prisma generate
+      - name: Create test database and apply migrations
+        run: ./scripts/test-db.sh >> "$GITHUB_ENV" && sed -i 's/^export //' "$GITHUB_ENV"
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm audit --prod --audit-level high
+      - name: Bundle the mobile app (catches Metro resolution errors tsc misses)
+        run: pnpm --filter @autocomply/mobile exec expo export --platform android --output-dir /tmp/mobile-bundle
+        env:
+          EXPO_NO_TELEMETRY: "1"
+
+  infra:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: autocomply/infra } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - run: terraform -chdir=terraform fmt -check -recursive
+      - run: terraform -chdir=terraform init -backend=false && terraform -chdir=terraform validate
+      - name: Validate the on-premise compose file
+        run: |
+          cp -r onprem /tmp/onprem-check && cp -r sql /tmp/sql && cd /tmp/onprem-check
+          ./install.sh && docker compose config -q
+      - name: Validate Kubernetes manifests
+        run: |
+          go install github.com/yannh/kubeconform/cmd/kubeconform@v0.8.0
+          kubectl kustomize k8s/overlays/prod | "$(go env GOPATH)/bin/kubeconform" -strict -summary \
+            -schema-location default \
+            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'

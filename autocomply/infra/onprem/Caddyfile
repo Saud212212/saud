@@ -1,0 +1,28 @@
+# HTTPS in front of the web app and the API on one host name.
+# CADDY_TLS: "internal" (Caddy's own CA, for intranets), "/certs/fullchain.pem /certs/privkey.pem"
+# (the customer's certificate), or an e-mail address (public Let's Encrypt).
+# شهادة TLS: داخلية، أو شهادة العميل، أو Let's Encrypt.
+{
+	admin off
+}
+
+{$DOMAIN} {
+	tls {$CADDY_TLS}
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+
+	# API, payment webhooks, public integration API and the mobile app. / الواجهة البرمجية.
+	@api path /v1/* /health
+	handle @api {
+		reverse_proxy api:4000
+	}
+	handle {
+		reverse_proxy web:3000
+	}
+}
