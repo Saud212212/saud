@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@source not "../../autocomply";
 
 /* Dark mode is class-driven (`.dark` on <html>). */
 @custom-variant dark (&:is(.dark *));

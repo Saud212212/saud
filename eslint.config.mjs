@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Separate monorepo with its own tooling and CI.
+    "autocomply/**",
   ]),
 ]);
 
