@@ -27,6 +27,9 @@ Cross-module: unified alerts, daily alert digest to a tenant webhook (SSRF-check
 ### Mobile app / تطبيق الجوال
 `apps/mobile` (Expo, iOS and Android, RTL Arabic): sign-in with two-factor, compliance score and alerts, invoices (list, detail, issue a simplified invoice, share a payment link), VAT return draft, GOSI / Nitaqat / payroll, licenses and iqamas, cash flow, assistant, add-on orders. Tokens live in the device keychain. `pnpm --filter @autocomply/mobile web` opens a browser preview (tokens kept in memory only). Data entry beyond invoicing stays on the web dashboard.
 
+### On-premise and white-label / التشغيل الداخلي والعلامة البيضاء
+`infra/onprem/` runs the whole platform on one server in the customer's network (Caddy TLS, nightly backups, contract licence instead of payments). `BRAND_*` settings rebrand the dashboard for partners. See `infra/onprem/README.md`.
+
 ## Layout
 
 | Path | What it is |

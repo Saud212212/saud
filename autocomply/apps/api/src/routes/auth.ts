@@ -139,7 +139,7 @@ export const authRoutes = (ctx: AppContext): FastifyPluginAsync => async (app) =
     if (u.mfa?.enabledAt) return reply.status(409).send({ error: "MFA_ALREADY_ENABLED" });
     const secret = generateTotpSecret();
     await ctx.store.setTotpSecret(u.id, encryptSecret(secret, ctx.secretsKey));
-    return { secret, otpauthUri: otpauthUri(secret, u.email) };
+    return { secret, otpauthUri: otpauthUri(secret, u.email, ctx.brandName ?? "AutoComply.sa") };
   });
 
   /** Enrolment step 2: confirm a code, receive recovery codes once. / تأكيد التفعيل واستلام رموز الاسترداد. */

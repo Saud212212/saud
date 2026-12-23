@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { logoutAction } from "./actions";
+import { BrandMark } from "./brand-mark";
 
 /**
  * App shell with the module navigation (RTL). / إطار التطبيق مع قائمة الوحدات.
@@ -21,7 +22,7 @@ export function Shell({ active, title, actions, children }: { active: string; ti
     <div className="min-h-screen lg:flex">
       <aside className="border-b border-slate-200 bg-white lg:sticky lg:top-0 lg:h-screen lg:w-64 lg:shrink-0 lg:border-b-0 lg:border-e">
         <div className="flex items-center justify-between p-4 lg:block">
-          <Link href="/" className="text-lg font-bold text-brand-700">AutoComply<span className="text-slate-400">.sa</span></Link>
+          <Link href="/"><BrandMark /></Link>
           <form action={logoutAction} className="lg:hidden"><button className="text-sm text-slate-500">خروج</button></form>
         </div>
         <nav className="flex gap-1 overflow-x-auto px-3 pb-3 lg:flex-col lg:overflow-visible" aria-label="الوحدات">

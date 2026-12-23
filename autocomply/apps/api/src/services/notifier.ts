@@ -50,7 +50,7 @@ export class WebhookNotifier implements Notifier {
     const text = alerts.map((a) => `• ${a.titleAr}${a.dueDate ? ` (${a.dueDate})` : ""}`).join("\n");
     const res = await this.fetchImpl(target, {
       method: "POST", headers: { "Content-Type": "application/json" }, redirect: "error",
-      body: JSON.stringify({ text: `تنبيهات AutoComply اليوم:\n${text}`, alerts }), signal: AbortSignal.timeout(10_000),
+      body: JSON.stringify({ text: `تنبيهات الامتثال اليوم:\n${text}`, alerts }), signal: AbortSignal.timeout(10_000),
     });
     if (res.status >= 300) throw new Error(`Webhook returned ${res.status}`);
   }

@@ -53,6 +53,10 @@ jobs:
       - uses: hashicorp/setup-terraform@v3
       - run: terraform -chdir=terraform fmt -check -recursive
       - run: terraform -chdir=terraform init -backend=false && terraform -chdir=terraform validate
+      - name: Validate the on-premise compose file
+        run: |
+          cp -r onprem /tmp/onprem-check && cp -r sql /tmp/sql && cd /tmp/onprem-check
+          ./install.sh && docker compose config -q
       - name: Validate Kubernetes manifests
         run: |
           go install github.com/yannh/kubeconform/cmd/kubeconform@v0.8.0

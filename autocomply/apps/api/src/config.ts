@@ -1,6 +1,8 @@
 import { DirectoryArchive, S3Archive, type InvoiceArchive } from "./services/archive.js";
 import { HyperPayProvider, MoyasarProvider, TapProvider, type PaymentProvider } from "@autocomply/payments";
 import { z } from "zod";
+import { parseLicense, withLicense } from "./services/onprem.js";
+import type { Store } from "./store/types.js";
 
 /**
  * Environment configuration, validated at boot (fail fast on misconfiguration).
@@ -21,7 +23,7 @@ const schema = z.object({
   /** Public base URL of this API (gateways POST webhooks here). / العنوان العام للواجهة البرمجية. */
   PUBLIC_API_URL: z.string().url().default("http://localhost:4000"),
   /** Gateway used for new checkouts. Every configured gateway still receives webhooks. / بوابة الدفع الافتراضية. */
-  PAYMENT_PROVIDER: z.enum(["moyasar", "tap", "hyperpay"]).default("moyasar"),
+  PAYMENT_PROVIDER: z.enum(["moyasar", "tap", "hyperpay", "none"]).default("moyasar"),
   MOYASAR_SECRET_KEY: z.string().min(1).optional(),
   MOYASAR_WEBHOOK_SECRET: z.string().min(16).optional(),
   TAP_SECRET_KEY: z.string().min(1).optional(),
@@ -36,10 +38,20 @@ const schema = z.object({
   LLM_MODEL: z.string().min(1).default("gpt-4o"),
   /** Operations team token for /v1/ops (consulting and course scheduling). / رمز فريق التشغيل. */
   OPS_API_TOKEN: z.string().min(32).optional(),
+  /**
+   * On-premise / contract licence: every tenant gets LICENSE_PLAN until LICENSE_UNTIL (YYYY-MM-DD).
+   * ترخيص التشغيل الداخلي: الخطة وتاريخ الانتهاء.
+   */
+  LICENSE_PLAN: z.enum(["BASIC", "PROFESSIONAL", "ENTERPRISE"]).optional(),
+  LICENSE_UNTIL: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  /** White-label product name (payment descriptions, authenticator app, API docs). / اسم المنتج للعلامة البيضاء. */
+  BRAND_NAME: z.string().min(1).max(60).regex(/^[^<>]+$/).optional(),
   /** Invoice archive: S3 bucket with Object Lock (production) or a local directory. / أرشيف الفواتير. */
   ARCHIVE_BUCKET: z.string().min(3).optional(),
   ARCHIVE_REGION: z.string().min(3).optional(),
   ARCHIVE_DIR: z.string().min(1).optional(),
+  /** S3-compatible endpoint for on-premise object storage with Object Lock (e.g. MinIO). / مخزن متوافق مع S3. */
+  ARCHIVE_ENDPOINT: z.string().url().optional(),
   /** Redis for the background worker (ZATCA retries, daily alerts). */
   REDIS_URL: z.string().url().default("redis://localhost:6379"),
   /** Local Tesseract binary for purchase-invoice OCR; empty disables OCR. */
@@ -50,6 +62,9 @@ const schema = z.object({
   .refine((c) => c.PAYMENT_PROVIDER !== "moyasar" || (c.MOYASAR_SECRET_KEY && c.MOYASAR_WEBHOOK_SECRET), { message: "Moyasar keys missing", path: ["MOYASAR_SECRET_KEY"] })
   .refine((c) => c.PAYMENT_PROVIDER !== "tap" || c.TAP_SECRET_KEY, { message: "Tap key missing", path: ["TAP_SECRET_KEY"] })
   .refine((c) => c.PAYMENT_PROVIDER !== "hyperpay" || (c.HYPERPAY_ACCESS_TOKEN && c.HYPERPAY_ENTITY_ID && c.HYPERPAY_WEBHOOK_KEY), { message: "HyperPay settings missing", path: ["HYPERPAY_ACCESS_TOKEN"] })
+  .refine((c) => !c.LICENSE_PLAN === !c.LICENSE_UNTIL, { message: "Set LICENSE_PLAN and LICENSE_UNTIL together", path: ["LICENSE_UNTIL"] })
+  // Without a gateway no tenant could ever pay, so a licence is required. / بدون بوابة دفع يلزم ترخيص.
+  .refine((c) => c.PAYMENT_PROVIDER !== "none" || c.LICENSE_PLAN, { message: "PAYMENT_PROVIDER=none needs LICENSE_PLAN and LICENSE_UNTIL", path: ["LICENSE_PLAN"] })
   .refine((c) => !c.ARCHIVE_BUCKET || c.ARCHIVE_REGION, { message: "ARCHIVE_REGION is required with ARCHIVE_BUCKET", path: ["ARCHIVE_REGION"] })
   // Production must keep a write-once copy. / الإنتاج يتطلب أرشيفاً غير قابل للتعديل.
   .refine((c) => c.NODE_ENV !== "production" || c.ARCHIVE_BUCKET || c.ARCHIVE_DIR, { message: "Set ARCHIVE_BUCKET (or ARCHIVE_DIR on-premise) in production", path: ["ARCHIVE_BUCKET"] });
@@ -60,6 +75,7 @@ const schema = z.object({
  */
 export function paymentProviders(c: Config): PaymentProvider[] {
   const all: PaymentProvider[] = [];
+  if (c.PAYMENT_PROVIDER === "none") return all;
   if (c.MOYASAR_SECRET_KEY && c.MOYASAR_WEBHOOK_SECRET) all.push(new MoyasarProvider(c.MOYASAR_SECRET_KEY, c.MOYASAR_WEBHOOK_SECRET));
   if (c.TAP_SECRET_KEY) all.push(new TapProvider(c.TAP_SECRET_KEY, `${c.PUBLIC_API_URL}/v1/webhooks/payments/tap`));
   if (c.HYPERPAY_ACCESS_TOKEN && c.HYPERPAY_ENTITY_ID && c.HYPERPAY_WEBHOOK_KEY) {
@@ -75,7 +91,7 @@ export type Config = z.infer<typeof schema>;
 
 /** The configured archive, if any. / الأرشيف المضبوط. */
 export function invoiceArchive(c: Config): InvoiceArchive | undefined {
-  if (c.ARCHIVE_BUCKET && c.ARCHIVE_REGION) return new S3Archive(c.ARCHIVE_BUCKET, c.ARCHIVE_REGION);
+  if (c.ARCHIVE_BUCKET && c.ARCHIVE_REGION) return new S3Archive(c.ARCHIVE_BUCKET, c.ARCHIVE_REGION, c.ARCHIVE_ENDPOINT);
   if (c.ARCHIVE_DIR) return new DirectoryArchive(c.ARCHIVE_DIR);
   return undefined;
 }
@@ -88,4 +104,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     throw new Error(`Invalid configuration: ${fields}`);
   }
   return parsed.data;
+}
+
+/** The store, wrapped with the contract licence when one is configured. / المخزن مع الترخيص إن وُجد. */
+export function licensed<T extends Store>(store: T, c: Config): T {
+  const lic = parseLicense(c.LICENSE_PLAN, c.LICENSE_UNTIL);
+  return lic ? withLicense(store, lic) : store;
 }

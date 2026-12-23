@@ -1,5 +1,5 @@
 import { createPrismaClient } from "@autocomply/db";
-import { invoiceArchive, loadConfig } from "./config.js";
+import { invoiceArchive, licensed, loadConfig } from "./config.js";
 import { scheduleJobs, startWorker } from "./jobs.js";
 import { InsightsService } from "./services/insights.js";
 import { WebhookNotifier } from "./services/notifier.js";
@@ -12,7 +12,7 @@ import { PrismaStore } from "./store/prisma.js";
 const config = loadConfig();
 const system = createPrismaClient(config.DATABASE_URL_SYSTEM);
 const appDb = createPrismaClient(config.DATABASE_URL_APP);
-const store = new PrismaStore(system, appDb);
+const store = licensed(new PrismaStore(system, appDb), config);
 const modules = new PrismaModulesStore(system, appDb);
 const redis = new URL(config.REDIS_URL);
 const connection = { host: redis.hostname, port: Number(redis.port || 6379), ...(redis.password ? { password: decodeURIComponent(redis.password) } : {}), ...(redis.protocol === "rediss:" ? { tls: {} } : {}) };

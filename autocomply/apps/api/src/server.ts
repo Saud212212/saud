@@ -2,7 +2,8 @@ import { OpenAiCompatibleModel, TesseractCliEngine } from "@autocomply/ai";
 import { createPrismaClient } from "@autocomply/db";
 import { ZatcaClient } from "@autocomply/zatca";
 import { buildApp } from "./app.js";
-import { loadConfig, paymentProviders } from "./config.js";
+import { licensed, loadConfig, paymentProviders } from "./config.js";
+import { DisabledPayments } from "./services/onprem.js";
 import { ActivationService } from "./services/activation.js";
 import { EgsOnboardingService, OpenSslCsrGenerator } from "./services/egs-onboarding.js";
 import { PrismaModulesStore } from "./store/modules-prisma.js";
@@ -13,7 +14,7 @@ import { PrismaStore } from "./store/prisma.js";
 const config = loadConfig();
 const system = createPrismaClient(config.DATABASE_URL_SYSTEM);
 const appDb = createPrismaClient(config.DATABASE_URL_APP);
-const store = new PrismaStore(system, appDb);
+const store = licensed(new PrismaStore(system, appDb), config);
 const modules = new PrismaModulesStore(system, appDb);
 
 const gateways = paymentProviders(config);
@@ -29,7 +30,7 @@ const app = await buildApp({
       }, config.SECRETS_KEY),
   ...(config.TESSERACT_BIN ? { ocr: new TesseractCliEngine(config.TESSERACT_BIN) } : {}),
   chatModel: config.LLM_API_KEY ? new OpenAiCompatibleModel(config.LLM_API_KEY, config.LLM_MODEL, config.LLM_BASE_URL) : null,
-  payments: gateways[0]!,
+  payments: gateways[0] ?? new DisabledPayments(),
   extraPaymentProviders: gateways.slice(1),
   submitter: config.ZATCA_OFFLINE ? new OfflineZatcaSubmitter() : new LiveZatcaSubmitter(),
   onboarding: new EgsOnboardingService(store, new OpenSslCsrGenerator(), {
@@ -41,6 +42,7 @@ const app = await buildApp({
   publicAppUrl: config.PUBLIC_APP_URL,
   publicApiUrl: config.PUBLIC_API_URL,
   ...(config.OPS_API_TOKEN ? { opsApiToken: config.OPS_API_TOKEN } : {}),
+  ...(config.BRAND_NAME ? { brandName: config.BRAND_NAME } : {}),
   logger: true,
 });
 

@@ -11,13 +11,13 @@ const json = (schema: object) => ({ "application/json": { schema } });
 const err = (description: string) => ({ description, content: json({ $ref: "#/components/schemas/Error" }) });
 const idParam = { name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } };
 
-export function buildOpenApi(serverUrl: string) {
+export function buildOpenApi(serverUrl: string, brandName = "AutoComply.sa") {
   const request = z.toJSONSchema(createInvoiceSchema, { io: "input", unrepresentable: "any", target: "draft-2020-12" }) as Record<string, unknown>;
   delete request.$schema;
   return {
     openapi: "3.1.0",
     info: {
-      title: "AutoComply.sa Integration API",
+      title: `${brandName} Integration API`,
       version: "1.0.0",
       description:
         "Issue ZATCA Phase 2 e-invoices from a POS, online store or ERP. Every invoice is signed, stamped with a QR code and "

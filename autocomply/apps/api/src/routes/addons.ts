@@ -53,7 +53,7 @@ export const addonRoutes = (ctx: AppContext): FastifyPluginAsync => async (app) 
     let session;
     try {
       session = await ctx.payments.createCheckout({
-        amount, currency: "SAR", description: `AutoComply ${item.nameEn} x${body.quantity}`,
+        amount, currency: "SAR", description: `${ctx.brandName ?? "AutoComply"} ${item.nameEn} x${body.quantity}`,
         reference: `addon:${a.tenantId}:${order.id}`, callbackUrl: `${ctx.publicAppUrl}/addons?order=${order.id}`,
       });
     } catch (e) {

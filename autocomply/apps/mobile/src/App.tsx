@@ -20,7 +20,10 @@ import { Button, GREEN, s, type Route, type ScreenProps } from "./ui";
 I18nManager.allowRTL(true);
 I18nManager.forceRTL(true);
 
-const API_URL = String((Constants.expoConfig?.extra as { apiUrl?: string } | undefined)?.apiUrl ?? "https://api.autocomply.sa");
+const EXTRA = (Constants.expoConfig?.extra ?? {}) as { apiUrl?: string; brandName?: string };
+const API_URL = String(EXTRA.apiUrl ?? "https://api.autocomply.sa");
+/** White-label builds set extra.brandName in app.json. / اسم الجهة في نسخ العلامة البيضاء. */
+const BRAND = String(EXTRA.brandName ?? "AutoComply");
 
 export function App() {
   const client = useMemo(() => new AutoComplyClient(API_URL, tokenStore, (url, init) => fetch(url, init)), []);
@@ -61,7 +64,7 @@ function Login({ client, onDone }: { client: AutoComplyClient; onDone: () => voi
   const submitCode = () => run(async () => { await client.verifyMfa(mfaToken!, code); onDone(); });
   return (
     <ScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: "center", padding: 24, gap: 12 }} keyboardShouldPersistTaps="handled">
-      <Text style={{ fontSize: 32, fontWeight: "800", color: GREEN, textAlign: "right" }}>AutoComply</Text>
+      <Text style={{ fontSize: 32, fontWeight: "800", color: GREEN, textAlign: "right" }}>{BRAND}</Text>
       <Text style={s.muted}>لا غرامات. لا تأخير. امتثال تلقائي.</Text>
       {!mfaToken ? (<>
         <TextInput style={s.input} placeholder="البريد الإلكتروني" autoCapitalize="none" keyboardType="email-address" value={email} onChangeText={setEmail} textContentType="username" autoComplete="email" />

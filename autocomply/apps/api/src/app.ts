@@ -58,6 +58,8 @@ export interface AppDeps {
   publicAppUrl: string;
   /** Public base URL of this API (shown in webhook URLs). / العنوان العام للواجهة البرمجية. */
   publicApiUrl?: string;
+  /** Product name shown to customers (white-label deployments). Default "AutoComply". / اسم المنتج. */
+  brandName?: string;
   /** Bearer token for the operations team endpoints (/v1/ops); unset disables them. / رمز فريق التشغيل. */
   opsApiToken?: string;
   clock?: () => Date;
@@ -173,7 +175,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
 
   app.get("/health", async () => ({ ok: true }));
   /** Public OpenAPI description of the integration API. / وصف واجهة الربط. */
-  app.get("/v1/openapi.json", async () => buildOpenApi(deps.publicApiUrl ?? "http://localhost:4000"));
+  app.get("/v1/openapi.json", async () => buildOpenApi(deps.publicApiUrl ?? "http://localhost:4000", deps.brandName));
   await app.register(authRoutes(ctx), { prefix: "/v1/auth" });
   await app.register(invoiceRoutes(ctx), { prefix: "/v1/invoices" });
   await app.register(billingRoutes(ctx), { prefix: "/v1" });

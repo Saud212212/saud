@@ -37,10 +37,14 @@ export class DirectoryArchive implements InvoiceArchive {
 export class S3Archive implements InvoiceArchive {
   readonly kind = "s3";
   private client?: Promise<{ send: (c: unknown) => Promise<unknown>; PutObjectCommand: typeof import("@aws-sdk/client-s3").PutObjectCommand }>;
-  constructor(private readonly bucket: string, private readonly region: string) {}
+  /**
+   * @param endpoint S3-compatible store inside the customer's network (e.g. MinIO with Object Lock)
+   *   for on-premise installs; path-style addressing. / مخزن متوافق مع S3 داخل شبكة العميل.
+   */
+  constructor(private readonly bucket: string, private readonly region: string, private readonly endpoint?: string) {}
   async put(key: string, body: string, contentType: string) {
     this.client ??= import("@aws-sdk/client-s3").then((m) => {
-      const c = new m.S3Client({ region: this.region });
+      const c = new m.S3Client({ region: this.region, ...(this.endpoint ? { endpoint: this.endpoint, forcePathStyle: true } : {}) });
       return { send: (cmd: unknown) => c.send(cmd as InstanceType<typeof m.PutObjectCommand>), PutObjectCommand: m.PutObjectCommand };
     });
     const { send, PutObjectCommand } = await this.client;

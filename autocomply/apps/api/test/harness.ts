@@ -34,7 +34,7 @@ export async function makeApp(store: Store, clock?: () => Date, modules?: Module
   const submitter = new FakeSubmitter();
   const fetchMock = vi.fn().mockResolvedValue({ status: 201, json: async () => ({ id: "moy_inv_1", url: "https://checkout.moyasar.test/1", status: "initiated" }) });
   const app = await buildApp({
-    store, modules: modules ?? new MemoryModulesStore(store as MemoryStore), ...extra, submitter, payments: new MoyasarProvider("sk_test", WEBHOOK_SECRET, fetchMock),
+    store, modules: modules ?? new MemoryModulesStore(store as MemoryStore), ...extra, submitter, payments: extra.payments ?? new MoyasarProvider("sk_test", WEBHOOK_SECRET, fetchMock),
     extraPaymentProviders: [
       new TapProvider(TAP_SECRET, "http://localhost:4000/v1/webhooks/payments/tap"),
       new HyperPayProvider({ accessToken: "t", entityId: "e", brands: "VISA MASTER", webhookKeyHex: HYPERPAY_KEY, mode: "test", widgetPageUrl: "http://localhost:3000/pay/hyperpay" }),

@@ -23,7 +23,7 @@ export const billingRoutes = (ctx: AppContext): FastifyPluginAsync => async (app
     const { plan } = z.object({ plan: z.enum(PLAN_IDS) }).parse(req.body);
     const a = req.auth!;
     const session = await ctx.payments.createCheckout({
-      amount: priceWithVat(plan), currency: "SAR", description: `AutoComply ${PLANS[plan].nameEn} — monthly`,
+      amount: priceWithVat(plan), currency: "SAR", description: `${ctx.brandName ?? "AutoComply"} ${PLANS[plan].nameEn} — monthly`,
       reference: `sub:${a.tenantId}:${plan}`, callbackUrl: `${ctx.publicAppUrl}/billing?status=done`,
     });
     await ctx.store.appendAudit(a.tenantId, { actorUserId: a.userId, action: "billing.checkout", entity: "subscription", entityId: null, ip: req.ip, metadata: { plan } });
