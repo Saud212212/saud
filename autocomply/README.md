@@ -24,6 +24,9 @@ Cross-module: unified alerts, daily alert digest to a tenant webhook (SSRF-check
 - Financial report (99 SAR + VAT): generated at payment and stored as bought; shown at `/addons/<id>` and printable to PDF.
 - Consulting (500 SAR/hour) and courses (1,999 SAR per attendee): the operations team lists paid orders and schedules them through `/v1/ops/addons` with `Authorization: Bearer $OPS_API_TOKEN`; the note it sets (time, meeting link) is shown to the customer.
 
+### Mobile app / تطبيق الجوال
+`apps/mobile` (Expo, iOS and Android, RTL Arabic): sign-in with two-factor, compliance score and alerts, invoices (list, detail, issue a simplified invoice, share a payment link), VAT return draft, GOSI / Nitaqat / payroll, licenses and iqamas, cash flow, assistant, add-on orders. Tokens live in the device keychain. `pnpm --filter @autocomply/mobile web` opens a browser preview (tokens kept in memory only). Data entry beyond invoicing stays on the web dashboard.
+
 ## Layout
 
 | Path | What it is |

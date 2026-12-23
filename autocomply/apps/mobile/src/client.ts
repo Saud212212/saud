@@ -33,11 +33,27 @@ export class AutoComplyClient {
     return (await this.store.get(REFRESH)) !== null;
   }
 
-  async login(email: string, password: string): Promise<void> {
+  /**
+   * Password step. Returns `{ mfaToken }` when the account has two-factor sign-in; call
+   * `verifyMfa` with it. / الخطوة الأولى؛ تعيد رمزاً مؤقتاً إذا كان التحقق الثنائي مفعّلاً.
+   */
+  async login(email: string, password: string): Promise<{ mfaToken: string } | null> {
     const res = await this.fetchImpl(`${this.baseUrl}/v1/auth/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email, password }) });
-    const body = (await res.json().catch(() => null)) as (Tokens & { error?: string }) | null;
-    if (res.status !== 200 || !body?.accessToken) throw new ApiError(res.status, body?.error ?? "LOGIN_FAILED");
-    await this.save(body);
+    const body = (await res.json().catch(() => null)) as (Partial<Tokens> & { error?: string; mfaRequired?: boolean; mfaToken?: string }) | null;
+    if (res.status === 200 && body?.mfaRequired && body.mfaToken) return { mfaToken: body.mfaToken };
+    if (res.status !== 200 || !body?.accessToken || !body.refreshToken) throw new ApiError(res.status, body?.error ?? "LOGIN_FAILED");
+    await this.save({ accessToken: body.accessToken, refreshToken: body.refreshToken });
+    return null;
+  }
+
+  /** Second step: a 6-digit code or a recovery code. / الخطوة الثانية: رمز من 6 أرقام أو رمز استرداد. */
+  async verifyMfa(mfaToken: string, input: string): Promise<void> {
+    const value = input.replace(/\s+/g, "");
+    const payload = /^\d{6}$/.test(value) ? { mfaToken, code: value } : { mfaToken, recoveryCode: value };
+    const res = await this.fetchImpl(`${this.baseUrl}/v1/auth/mfa/verify`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
+    const body = (await res.json().catch(() => null)) as (Partial<Tokens> & { error?: string }) | null;
+    if (res.status !== 200 || !body?.accessToken || !body.refreshToken) throw new ApiError(res.status, body?.error ?? "MFA_FAILED");
+    await this.save({ accessToken: body.accessToken, refreshToken: body.refreshToken });
   }
 
   async logout(): Promise<void> {
