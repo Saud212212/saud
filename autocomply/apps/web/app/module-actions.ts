@@ -234,3 +234,23 @@ export async function createApiKeyAction(_: KeyState, f: FormData): Promise<KeyS
 export async function revokeApiKeyAction(f: FormData) {
   await run("/settings", "KEY_REVOKED", () => api(`/v1/api-keys/${s(f, "id")}`, { method: "DELETE", returnTo: "/settings" }));
 }
+
+// ---- e-commerce connectors / ربط المتاجر ----
+export interface StoreState { error?: string; webhookUrl?: string; username?: string; password?: string; platform?: string }
+
+export async function connectStoreAction(_: StoreState, f: FormData): Promise<StoreState> {
+  const platform = s(f, "platform");
+  try {
+    const r = await api<{ webhookUrl: string; basicAuth?: { username: string; password: string } }>("/v1/integrations/stores", {
+      method: "POST", returnTo: "/settings/integrations",
+      body: { platform, name: s(f, "name"), ...(s(f, "externalStoreId") ? { externalStoreId: s(f, "externalStoreId") } : {}), ...(s(f, "secret") ? { secret: s(f, "secret") } : {}) },
+    });
+    return { platform, webhookUrl: r.webhookUrl, ...(r.basicAuth ? { username: r.basicAuth.username, password: r.basicAuth.password } : {}) };
+  } catch (e) {
+    return { error: code(e) };
+  }
+}
+
+export async function disconnectStoreAction(f: FormData) {
+  await run("/settings/integrations", "STORE_DISCONNECTED", () => api(`/v1/integrations/stores/${s(f, "id")}`, { method: "DELETE", returnTo: "/settings/integrations" }));
+}

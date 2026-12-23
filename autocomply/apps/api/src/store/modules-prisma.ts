@@ -3,7 +3,7 @@ import type { BandThresholds, SalesLine } from "@autocomply/compliance-core";
 import type { InvoiceForReview } from "@autocomply/ai";
 import {
   DEFAULT_SETTINGS, MAX_RETRIES, type BankTxData, type EmployeeData, type EmployeeRecord, type LicenseData, type ModulesStore,
-  type PayrollItemData, type PayrollRunRecord, type PurchaseData, type SettingsRecord, type WhtPaymentData,
+  type PayrollItemData, type PayrollRunRecord, type PurchaseData, type SettingsRecord, type WhtPaymentData, type StoreConnectionRecord, type StoreOrderRecord, type StoreOrderStatus,
 } from "./modules-types.js";
 import type { EgsRecord, InvoiceStatus } from "./types.js";
 
@@ -39,9 +39,57 @@ const toRun = (r: RunRow): PayrollRunRecord => ({
   items: r.items.map((i) => ({ employeeId: i.employeeId, fullName: i.fullName, idNumber: i.idNumber, iban: i.iban, basic: Number(i.basic), housing: Number(i.housing), otherAllowances: Number(i.otherAllowances), deductions: Number(i.deductions), net: Number(i.net) })),
 });
 
+const toConn = (c: { id: string; platform: string; name: string; externalStoreId: string | null; lastEventAt: Date | null; createdAt: Date }): StoreConnectionRecord => ({
+  id: c.id, platform: c.platform === "zid" ? "zid" : "salla", name: c.name, externalStoreId: c.externalStoreId, lastEventAt: c.lastEventAt, createdAt: c.createdAt,
+});
+const toOrder = (o: { id: string; connectionId: string; externalOrderId: string; orderNumber: string | null; status: string; reason: string | null; invoiceId: string | null; updatedAt: Date }): StoreOrderRecord => ({
+  id: o.id, connectionId: o.connectionId, externalOrderId: o.externalOrderId, orderNumber: o.orderNumber, status: o.status as StoreOrderStatus, reason: o.reason, invoiceId: o.invoiceId, updatedAt: o.updatedAt,
+});
+
 export class PrismaModulesStore implements ModulesStore {
   constructor(private readonly system: PrismaClient, private readonly app: PrismaClient) {}
   private t<T>(tenantId: string, fn: (tx: TenantTx) => Promise<T>) { return withTenant(this.app, tenantId, fn); }
+
+  async createStoreConnection(tenantId: string, c: { platform: "salla" | "zid"; name: string; externalStoreId: string | null; secretEnc: string }) {
+    return this.t(tenantId, async (tx) => toConn(await tx.storeConnection.create({ data: { tenantId, ...c } })));
+  }
+  async listStoreConnections(tenantId: string) {
+    return this.t(tenantId, async (tx) => (await tx.storeConnection.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" } })).map(toConn));
+  }
+  async deleteStoreConnection(tenantId: string, id: string) {
+    const r = await this.t(tenantId, (tx) => tx.storeConnection.deleteMany({ where: { id, tenantId } }));
+    return r.count === 1;
+  }
+  async findStoreConnection(id: string) {
+    const c = await this.system.storeConnection.findUnique({ where: { id } });
+    return c ? { ...toConn(c), tenantId: c.tenantId, secretEnc: c.secretEnc } : null;
+  }
+  async touchStoreConnection(id: string, now: Date) {
+    await this.system.storeConnection.update({ where: { id }, data: { lastEventAt: now } });
+  }
+  async claimStoreOrder(tenantId: string, connectionId: string, externalOrderId: string) {
+    return this.t(tenantId, async (tx) => {
+      const n = await tx.$executeRaw`
+        INSERT INTO store_orders (id, "tenantId", "connectionId", "externalOrderId", status, "updatedAt")
+        VALUES (gen_random_uuid(), ${tenantId}::uuid, ${connectionId}::uuid, ${externalOrderId}, 'PROCESSING', now())
+        ON CONFLICT ("connectionId", "externalOrderId") DO UPDATE SET status = 'PROCESSING', "updatedAt" = now()
+        WHERE store_orders.status IN ('WAITING', 'FAILED')`;
+      return n === 1;
+    });
+  }
+  async finishStoreOrder(tenantId: string, connectionId: string, externalOrderId: string, r: { status: Exclude<StoreOrderStatus, "PROCESSING">; reason: string | null; invoiceId: string | null; orderNumber: string | null }) {
+    await this.t(tenantId, (tx) => tx.storeOrder.updateMany({ where: { tenantId, connectionId, externalOrderId }, data: r }));
+  }
+  async flagStoreOrder(tenantId: string, connectionId: string, externalOrderId: string, reason: string) {
+    return this.t(tenantId, async (tx) => toOrder(await tx.storeOrder.upsert({
+      where: { connectionId_externalOrderId: { connectionId, externalOrderId } },
+      create: { tenantId, connectionId, externalOrderId, status: "REVIEW", reason },
+      update: { status: "REVIEW", reason },
+    })));
+  }
+  async listStoreOrders(tenantId: string, connectionId: string, limit: number) {
+    return this.t(tenantId, async (tx) => (await tx.storeOrder.findMany({ where: { tenantId, connectionId }, orderBy: { updatedAt: "desc" }, take: limit })).map(toOrder));
+  }
 
   async createApiKey(tenantId: string, k: { name: string; prefix: string; keyHash: string; createdBy: string | null }) {
     return this.t(tenantId, (tx) => tx.apiKey.create({ data: { tenantId, ...k }, select: KEY_FIELDS }));

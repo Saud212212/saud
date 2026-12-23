@@ -137,6 +137,8 @@ model Tenant {
   whtPayments  WhtPayment[]
   bankTxns     BankTransaction[]
   apiKeys      ApiKey[]
+  storeConnections StoreConnection[]
+  storeOrders      StoreOrder[]
 
   @@map("tenants")
 }
@@ -555,4 +557,46 @@ model ApiKey {
 
   @@index([tenantId])
   @@map("api_keys")
+}
+
+/// E-commerce store connections (Salla, Zid): paid orders become simplified invoices.
+/// ربط المتاجر الإلكترونية: الطلبات المدفوعة تتحول إلى فواتير مبسطة.
+model StoreConnection {
+  id              String    @id @default(uuid()) @db.Uuid
+  tenantId        String    @db.Uuid
+  platform        String    @db.VarChar(16)
+  name            String
+  /// Salla merchant id / Zid store id, checked against each webhook when known.
+  externalStoreId String?
+  /// AES-GCM encrypted webhook secret (Salla signing secret / Zid basic-auth password).
+  secretEnc       String
+  lastEventAt     DateTime?
+  createdAt       DateTime  @default(now())
+
+  tenant Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  orders StoreOrder[]
+
+  @@index([tenantId])
+  @@map("store_connections")
+}
+
+model StoreOrder {
+  id              String    @id @default(uuid()) @db.Uuid
+  tenantId        String    @db.Uuid
+  connectionId    String    @db.Uuid
+  externalOrderId String
+  orderNumber     String?
+  /// PROCESSING | ISSUED | WAITING | REVIEW | FAILED
+  status          String    @db.VarChar(16)
+  reason          String?
+  invoiceId       String?   @db.Uuid
+  updatedAt       DateTime  @updatedAt
+  createdAt       DateTime  @default(now())
+
+  tenant     Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  connection StoreConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@unique([connectionId, externalOrderId])
+  @@index([tenantId, createdAt])
+  @@map("store_orders")
 }

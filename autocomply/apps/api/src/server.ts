@@ -39,6 +39,7 @@ const app = await buildApp({
   secretsKey: config.SECRETS_KEY,
   corsOrigins: config.CORS_ORIGINS.split(",").map((s) => s.trim()),
   publicAppUrl: config.PUBLIC_APP_URL,
+  publicApiUrl: config.PUBLIC_API_URL,
   logger: true,
 });
 

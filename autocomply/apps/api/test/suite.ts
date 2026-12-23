@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { createCipheriv, createHmac, randomBytes } from "node:crypto";
 import { totpCode } from "@autocomply/auth";
 import { tapHashInput } from "@autocomply/payments";
+import { sallaOrder, zidOrder } from "./store-fixtures.js";
 import { readQr, sha256Base64, stripForHash } from "@autocomply/zatca";
 import type { ModulesStore } from "../src/store/modules-types.js";
 import type { Store } from "../src/store/types.js";
@@ -234,6 +235,47 @@ export function apiSuite(name: string, makeStores: () => { store: Store; modules
       expect(hp.json()).toEqual({ ok: true });
       expect((await app.inject({ method: "GET", url: `/v1/invoices/${inv.id}`, headers: auth(s.accessToken) })).json().amountPaid).toBe(11500);
       expect((await app.inject({ method: "POST", url: "/v1/webhooks/payments/paypal", headers: { "content-type": "application/json" }, payload: "{}" })).statusCode).toBe(404);
+    });
+
+    it("turns signed Salla and Zid orders into invoices exactly once", async () => {
+      const { app, store } = await setup();
+      const s = await signup(app);
+      await onboardTestEgs(store, s.tenantId);
+      const secret = "salla-signing-secret-0001";
+      const salla = await app.inject({ method: "POST", url: "/v1/integrations/stores", headers: auth(s.accessToken), payload: { platform: "salla", name: "متجري", externalStoreId: "1305146709", secret } });
+      expect(salla.statusCode).toBe(201);
+      const conn = salla.json();
+      const hookUrl = new URL(conn.webhookUrl).pathname;
+      const send = (body: unknown, sig?: string) => {
+        const raw = JSON.stringify(body);
+        return app.inject({ method: "POST", url: hookUrl, headers: { "content-type": "application/json", "x-salla-signature": sig ?? createHmac("sha256", secret).update(raw).digest("hex") }, payload: raw });
+      };
+      expect((await send(sallaOrder(), "0".repeat(64))).statusCode).toBe(401);
+      expect((await send({ ...sallaOrder(), merchant: 999 })).statusCode).toBe(401);
+      expect((await send(sallaOrder({ is_pending_payment: true }))).json()).toEqual({ status: "WAITING" });
+      const issued = (await send(sallaOrder())).json();
+      expect(issued.status).toBe("ISSUED");
+      const inv = (await app.inject({ method: "GET", url: `/v1/invoices/${issued.invoiceId}`, headers: auth(s.accessToken) })).json();
+      expect(inv).toMatchObject({ profile: "simplified", totalInclVat: 22540 });
+      expect((await send(sallaOrder())).json()).toEqual({ duplicate: true });
+      expect((await send({ ...sallaOrder(), event: "order.refunded" })).json()).toEqual({ status: "REVIEW" });
+      const orders = (await app.inject({ method: "GET", url: `/v1/integrations/stores/${conn.id}/orders`, headers: auth(s.accessToken) })).json().items;
+      expect(orders).toHaveLength(1);
+      expect(orders[0]).toMatchObject({ status: "REVIEW", invoiceId: issued.invoiceId, orderNumber: "41027662" });
+
+      // Zid: basic auth with the generated password; mismatched total goes to review.
+      const zid = (await app.inject({ method: "POST", url: "/v1/integrations/stores", headers: auth(s.accessToken), payload: { platform: "zid", name: "زد" } })).json();
+      expect(zid.basicAuth.username).toBe("autocomply");
+      const zidSend = (body: unknown, pw = zid.basicAuth.password as string) => app.inject({
+        method: "POST", url: new URL(zid.webhookUrl).pathname,
+        headers: { "content-type": "application/json", authorization: `Basic ${Buffer.from(`autocomply:${pw}`).toString("base64")}` }, payload: JSON.stringify(body),
+      });
+      expect((await zidSend(zidOrder(), "wrong")).statusCode).toBe(401);
+      expect((await zidSend(zidOrder())).json().status).toBe("ISSUED");
+      expect((await zidSend(zidOrder({ id: 2, order_total: "50.00" }))).json()).toEqual({ status: "REVIEW" });
+      expect((await app.inject({ method: "GET", url: "/v1/integrations/stores", headers: auth(s.accessToken) })).json().items).toHaveLength(2);
+      expect((await app.inject({ method: "DELETE", url: `/v1/integrations/stores/${zid.id}`, headers: auth(s.accessToken) })).statusCode).toBe(204);
+      expect((await zidSend(zidOrder())).statusCode).toBe(404);
     });
 
     it("activates subscriptions only for the exact plan price", async () => {

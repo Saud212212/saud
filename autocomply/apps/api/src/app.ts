@@ -15,6 +15,7 @@ import { invoiceRoutes } from "./routes/invoices.js";
 import { toolRoutes } from "./routes/tools.js";
 import { aiRoutes } from "./routes/ai.js";
 import { API_KEY_PREFIX, apiKeyRoutes, hashApiKey } from "./routes/api-keys.js";
+import { storeRoutes } from "./routes/stores.js";
 import { bankingRoutes } from "./routes/banking.js";
 import { complianceRoutes } from "./routes/compliance.js";
 import { hrRoutes } from "./routes/hr.js";
@@ -53,6 +54,8 @@ export interface AppDeps {
   secretsKey: string;
   corsOrigins: string[];
   publicAppUrl: string;
+  /** Public base URL of this API (shown in webhook URLs). / العنوان العام للواجهة البرمجية. */
+  publicApiUrl?: string;
   clock?: () => Date;
   logger?: boolean;
 }
@@ -179,6 +182,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(aiRoutes(ctx), { prefix: "/v1/ai" });
   await app.register(complianceRoutes(ctx), { prefix: "/v1/compliance" });
   await app.register(apiKeyRoutes(ctx), { prefix: "/v1/api-keys" });
+  await app.register(storeRoutes(ctx), { prefix: "/v1/integrations/stores" });
   return app;
 }
 

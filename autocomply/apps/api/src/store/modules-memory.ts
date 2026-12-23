@@ -3,7 +3,7 @@ import type { SalesLine } from "@autocomply/compliance-core";
 import type { InvoiceForReview } from "@autocomply/ai";
 import { strip, type MemoryStore } from "./memory.js";
 import {
-  DEFAULT_SETTINGS, MAX_RETRIES, retryBackoffMs, type ApiKeyRecord, type BankTxData, type BankTxRecord, type EmployeeData, type EmployeeRecord,
+  DEFAULT_SETTINGS, MAX_RETRIES, retryBackoffMs, type ApiKeyRecord, type StoreConnectionRecord, type StoreOrderRecord, type StoreOrderStatus, type BankTxData, type BankTxRecord, type EmployeeData, type EmployeeRecord,
   type LicenseData, type LicenseRecord, type ModulesStore, type PayrollItemData, type PayrollRunRecord, type PurchaseData,
   type PurchaseRecord, type SettingsRecord, type SubmissionRecord, type WhtPaymentData, type WhtPaymentRecord,
 } from "./modules-types.js";
@@ -25,6 +25,8 @@ export class MemoryModulesStore implements ModulesStore {
   bank = new Map<string, Owned<BankTxRecord>>();
   complianceIds = new Map<string, string>();
   apiKeys = new Map<string, Owned<ApiKeyRecord> & { keyHash: string }>();
+  storeConns = new Map<string, StoreConnectionRecord & { tenantId: string; secretEnc: string }>();
+  storeOrders = new Map<string, StoreOrderRecord & { tenantId: string }>();
 
   constructor(private readonly core: MemoryStore) {}
 
@@ -34,6 +36,61 @@ export class MemoryModulesStore implements ModulesStore {
   private static clean<T extends { tenantId: string }>(v: T): Omit<T, "tenantId"> {
     const { tenantId: _t, ...rest } = v;
     return rest;
+  }
+
+  async createStoreConnection(t: string, c: { platform: "salla" | "zid"; name: string; externalStoreId: string | null; secretEnc: string }) {
+    const rec = { id: randomUUID(), tenantId: t, ...c, lastEventAt: null, createdAt: new Date() };
+    this.storeConns.set(rec.id, rec);
+    const { tenantId: _t, secretEnc: _s, ...pub } = rec;
+    return pub;
+  }
+  async listStoreConnections(t: string) {
+    return [...this.storeConns.values()].filter((c) => c.tenantId === t).map(({ tenantId: _t, secretEnc: _s, ...pub }) => pub);
+  }
+  async deleteStoreConnection(t: string, id: string) {
+    const c = this.storeConns.get(id);
+    if (!c || c.tenantId !== t) return false;
+    this.storeConns.delete(id);
+    for (const [k, o] of this.storeOrders) if (o.connectionId === id) this.storeOrders.delete(k);
+    return true;
+  }
+  async findStoreConnection(id: string) { const c = this.storeConns.get(id); return c ? { ...c } : null; }
+  async touchStoreConnection(id: string, now: Date) { const c = this.storeConns.get(id); if (c) c.lastEventAt = now; }
+  async claimStoreOrder(t: string, connectionId: string, externalOrderId: string) {
+    const key = `${connectionId}:${externalOrderId}`;
+    const o = this.storeOrders.get(key);
+    if (!o) {
+      this.storeOrders.set(key, { id: randomUUID(), tenantId: t, connectionId, externalOrderId, orderNumber: null, status: "PROCESSING", reason: null, invoiceId: null, updatedAt: new Date() });
+      return true;
+    }
+    if (o.status !== "WAITING" && o.status !== "FAILED") return false;
+    o.status = "PROCESSING";
+    o.updatedAt = new Date();
+    return true;
+  }
+  async finishStoreOrder(t: string, connectionId: string, externalOrderId: string, r: { status: Exclude<StoreOrderStatus, "PROCESSING">; reason: string | null; invoiceId: string | null; orderNumber: string | null }) {
+    const o = this.storeOrders.get(`${connectionId}:${externalOrderId}`);
+    if (o && o.tenantId === t) Object.assign(o, r, { updatedAt: new Date() });
+  }
+  async flagStoreOrder(t: string, connectionId: string, externalOrderId: string, reason: string) {
+    const key = `${connectionId}:${externalOrderId}`;
+    const o = this.storeOrders.get(key);
+    if (!o) {
+      const rec = { id: randomUUID(), tenantId: t, connectionId, externalOrderId, orderNumber: null, status: "REVIEW" as const, reason, invoiceId: null, updatedAt: new Date() };
+      this.storeOrders.set(key, rec);
+      const { tenantId: _t, ...pub } = rec;
+      return pub;
+    }
+    if (o.tenantId !== t) return null;
+    o.status = "REVIEW";
+    o.reason = reason;
+    o.updatedAt = new Date();
+    const { tenantId: _t, ...pub } = o;
+    return pub;
+  }
+  async listStoreOrders(t: string, connectionId: string, limit: number) {
+    return [...this.storeOrders.values()].filter((o) => o.tenantId === t && o.connectionId === connectionId)
+      .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime()).slice(0, limit).map(({ tenantId: _t, ...pub }) => pub);
   }
 
   async createApiKey(t: string, k: { name: string; prefix: string; keyHash: string; createdBy: string | null }) {

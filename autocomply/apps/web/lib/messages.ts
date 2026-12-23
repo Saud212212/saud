@@ -20,9 +20,11 @@ export const OK_AR: Record<string, string> = {
   RECONCILED: "تمت المطابقة التلقائية وتسجيل المدفوعات المطابقة.",
   NOTE_ISSUED: "تم إصدار الإشعار وإرساله للهيئة.",
   KEY_REVOKED: "تم إلغاء مفتاح الربط.",
+  STORE_DISCONNECTED: "تم فصل المتجر.",
 };
 
 export const ERROR_AR: Record<string, string> = {
+  SECRET_REQUIRED: "أدخل مفتاح توقيع الويب هوك من لوحة شركاء سلة.",
   VALIDATION: "يرجى مراجعة الحقول المدخلة.",
   ENTITLEMENT_FEATURE: "هذه الميزة غير متاحة في خطتك الحالية.",
   ENTITLEMENT_INACTIVE: "الاشتراك منتهٍ.",

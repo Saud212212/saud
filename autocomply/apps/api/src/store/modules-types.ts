@@ -144,9 +144,31 @@ export interface InvoiceDetail {
   lines: { name: string; quantity: number; unitPrice: number; discount: number; category: VatCategory; vatRateBp: number; netAmount: number; vatAmount: number }[];
 }
 
+export type StoreOrderStatus = "PROCESSING" | "ISSUED" | "WAITING" | "REVIEW" | "FAILED";
+export interface StoreConnectionRecord { id: string; platform: "salla" | "zid"; name: string; externalStoreId: string | null; lastEventAt: Date | null; createdAt: Date }
+export interface StoreOrderRecord { id: string; connectionId: string; externalOrderId: string; orderNumber: string | null; status: StoreOrderStatus; reason: string | null; invoiceId: string | null; updatedAt: Date }
+
 export interface ApiKeyRecord { id: string; name: string; prefix: string; lastUsedAt: Date | null; revokedAt: Date | null; createdAt: Date }
 
 export interface ModulesStore {
+  // ---- e-commerce connectors / ربط المتاجر ----
+  createStoreConnection(tenantId: string, c: { platform: "salla" | "zid"; name: string; externalStoreId: string | null; secretEnc: string }): Promise<StoreConnectionRecord>;
+  listStoreConnections(tenantId: string): Promise<StoreConnectionRecord[]>;
+  deleteStoreConnection(tenantId: string, id: string): Promise<boolean>;
+  /** System scope: resolve a webhook's connection id. / نطاق النظام. */
+  findStoreConnection(id: string): Promise<(StoreConnectionRecord & { tenantId: string; secretEnc: string }) | null>;
+  touchStoreConnection(id: string, now: Date): Promise<void>;
+  /**
+   * Atomically take an order for processing: true when it is new or was WAITING/FAILED; false when
+   * it is already PROCESSING, ISSUED or REVIEW (so a webhook retry never issues twice).
+   * حجز الطلب للمعالجة دون تكرار الإصدار.
+   */
+  claimStoreOrder(tenantId: string, connectionId: string, externalOrderId: string): Promise<boolean>;
+  finishStoreOrder(tenantId: string, connectionId: string, externalOrderId: string, r: { status: Exclude<StoreOrderStatus, "PROCESSING">; reason: string | null; invoiceId: string | null; orderNumber: string | null }): Promise<void>;
+  /** Mark a refund/cancel of an order (flags ISSUED orders for a credit note). */
+  flagStoreOrder(tenantId: string, connectionId: string, externalOrderId: string, reason: string): Promise<StoreOrderRecord | null>;
+  listStoreOrders(tenantId: string, connectionId: string, limit: number): Promise<StoreOrderRecord[]>;
+
   createApiKey(tenantId: string, k: { name: string; prefix: string; keyHash: string; createdBy: string | null }): Promise<ApiKeyRecord>;
   listApiKeys(tenantId: string): Promise<ApiKeyRecord[]>;
   revokeApiKey(tenantId: string, id: string, now: Date): Promise<boolean>;
