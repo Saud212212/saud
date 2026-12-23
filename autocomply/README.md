@@ -76,7 +76,7 @@ PGHOST=localhost PGUSER=postgres ./scripts/test-db.sh   # prints two export line
 export TEST_DATABASE_URL_OWNER=… TEST_DATABASE_URL_APP=…
 pnpm test
 ```
-140 tests: engines, ZATCA, AI, auth, payments, mobile client, and the full API suite on both the
+187 tests: engines, ZATCA, AI, auth, payments, mobile client, and the full API suite on both the
 in-memory store and real PostgreSQL with RLS (including concurrent invoice issuance and a BullMQ
 job on a real Redis).
 
