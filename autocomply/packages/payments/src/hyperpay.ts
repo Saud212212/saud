@@ -10,8 +10,9 @@ import {
  * HyperPay's widget (an iframe, so card data never reaches us). Webhooks are AES-256-GCM encrypted
  * with the 64-hex-character webhook secret; IV and tag come hex-encoded in X-Initialization-Vector /
  * X-Authentication-Tag and the body is hex. A valid GCM tag is the authentication.
- * Note: HyperPay issues mada its own entity id; this adapter uses one entity (cards + Apple Pay,
- * or mada if that entity is the mada one). A second checkout for mada is not built yet.
+ * HyperPay issues mada its own entity id. With `madaEntityId` set, a second checkout is prepared on
+ * that entity and the payment page lets the shopper choose mada or card / Apple Pay; whichever is
+ * paid first reports through the same webhook (same merchant webhook key).
  * محوّل هايبر باي: الويب هوك مشفّر AES-256-GCM ويُعدّ فك التشفير الناجح إثباتاً للمصدر.
  */
 type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => Promise<{ status: number; json(): Promise<unknown> }>;
@@ -34,6 +35,8 @@ export interface HyperPayConfig {
   mode: "test" | "live";
   /** Our page hosting the widget, e.g. https://app.autocomply.sa/pay/hyperpay */
   widgetPageUrl: string;
+  /** Separate entity for mada cards (HyperPay issues one per acquirer). / كيان مدى المنفصل. */
+  madaEntityId?: string;
 }
 
 export function decryptHyperPayWebhook(bodyHex: string, ivHex: string, tagHex: string, keyHex: string): string {
@@ -62,8 +65,23 @@ export class HyperPayProvider implements PaymentProvider {
 
   async createCheckout(req: CheckoutRequest): Promise<CheckoutSession> {
     if (!Number.isSafeInteger(req.amount) || req.amount < 100) throw new RangeError("amount must be >= 100 halalas");
+    const [cardId, madaId] = await Promise.all([
+      this.prepare(this.cfg.entityId, req),
+      this.cfg.madaEntityId ? this.prepare(this.cfg.madaEntityId, req) : Promise.resolve(null),
+    ]);
+    const page = new URL(this.cfg.widgetPageUrl);
+    page.searchParams.set("checkoutId", cardId);
+    page.searchParams.set("mode", this.cfg.mode);
+    page.searchParams.set("brands", this.cfg.brands);
+    if (madaId) page.searchParams.set("madaCheckoutId", madaId);
+    page.searchParams.set("return", req.callbackUrl);
+    return { providerId: cardId, url: page.toString(), status: "INITIATED" };
+  }
+
+  /** Prepare one COPYandPAY checkout on an entity; returns its id. / تجهيز عملية دفع على كيان. */
+  private async prepare(entityId: string, req: CheckoutRequest): Promise<string> {
     const form = new URLSearchParams({
-      entityId: this.cfg.entityId,
+      entityId,
       amount: halalasToSar(req.amount),
       currency: req.currency,
       paymentType: "DB",
@@ -80,12 +98,7 @@ export class HyperPayProvider implements PaymentProvider {
     if (res.status >= 300 || !isObj(data) || typeof data.id !== "string" || !/^000\.200\.100/.test(code)) {
       throw new ProviderError(res.status, "HyperPay checkout preparation failed");
     }
-    const page = new URL(this.cfg.widgetPageUrl);
-    page.searchParams.set("checkoutId", data.id);
-    page.searchParams.set("mode", this.cfg.mode);
-    page.searchParams.set("brands", this.cfg.brands);
-    page.searchParams.set("return", req.callbackUrl);
-    return { providerId: data.id, url: page.toString(), status: "INITIATED" };
+    return data.id;
   }
 
   parseWebhook(rawBody: string, headers: Readonly<Record<string, string | undefined>>): PaymentEvent {

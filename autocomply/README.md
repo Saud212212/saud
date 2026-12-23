@@ -12,7 +12,7 @@ the product spec, a web dashboard (Arabic, RTL), a mobile app (Expo) and a backg
 | 3 | **GOSI** | Contributions with the **2024 Social Insurance Law** schedule (9% → 11% by July 2028 for first-time Saudis from 3 July 2024) and the legacy table, CSV contributions file, paid-vs-registered wage mismatches, end-of-service (Art. 84/85) | Registering employees at GOSI by API (GOSI has no public API) |
 | 4 | **Nitaqat** | Weighted Saudization (≥4,000 = 1, 3,000–3,999 = ½, disabled ×4 up to 10%, GCC = Saudi), bands from Qiwa thresholds (fixed or `a·ln(n)+b`), hires needed / buffer, simulator, downgrade **prediction** from scheduled departures, recommendations | Band thresholds come from the establishment's Qiwa page |
 | 5 | **WPS** | Payroll runs (draft → approved → paid), IBAN mod-97 + ID checks block approval, salary file (generic CSV; bank templates plug in as formatters), late-salary alerts | Upload via Mudad / the employer's bank |
-| 6 | **Payments & banking** | Moyasar hosted checkout + webhooks, bank-statement CSV import (Arabic/English headers), **auto-reconciliation** that records payments, receivables ageing, 8-week cash-flow projection and low-balance alert, Open Banking port | SAMA-licensed account-information provider; SADAD / SARIE / split payments need payment licences |
+| 6 | **Payments & banking** | Moyasar, HyperPay (with an optional separate mada entity) or Tap hosted checkout + webhooks, bank-statement CSV import (Arabic/English headers), **auto-reconciliation** that records payments, receivables ageing, 8-week cash-flow projection and low-balance alert, Open Banking port | SAMA-licensed account-information provider; SADAD / SARIE / split payments need payment licences |
 | 7 | **Licences** | CR, chamber, Balady, civil defence + iqamas and work permits from employee records; alerts at 90/60/30/15/7/1 days | Automatic renewal (no government APIs) |
 | 8 | **AI brain** | Grounded Arabic assistant (OpenAI-compatible, GPT-4o by default; falls back to the cited knowledge base without a key), invoice error/anomaly detection, risk predictions, legal savings opportunities, OCR, cross-module **compliance health score** | — |
 
@@ -38,7 +38,7 @@ Cross-module: unified alerts, daily alert digest to a tenant webhook (SSRF-check
 | `packages/zatca` | Fatoora Phase 2: UBL, hash, chain, signer, QR, CSR, API client |
 | `packages/ai` | Anomalies, predictions, savings, OCR + QR capture, knowledge base, assistant |
 | `packages/auth` | scrypt, JWT, RBAC, plans & entitlements |
-| `packages/payments` | Provider port, Moyasar, reconciliation, platform fee |
+| `packages/payments` | Provider port, Moyasar, HyperPay, Tap, reconciliation, platform fee |
 | `packages/db` | Prisma 7 schema + SQL migrations with Row-Level Security on every tenant table |
 | `apps/api` | Fastify 5 API (`src/server.ts`) and BullMQ worker (`src/worker.ts`) |
 | `apps/web` | Next.js 16 dashboard (BFF: tokens only in httpOnly cookies), PWA manifest |

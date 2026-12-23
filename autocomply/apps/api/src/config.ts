@@ -32,6 +32,8 @@ const schema = z.object({
   HYPERPAY_BRANDS: z.string().default("VISA MASTER APPLEPAY"),
   HYPERPAY_WEBHOOK_KEY: z.string().regex(/^[0-9a-fA-F]{64}$/).optional(),
   HYPERPAY_MODE: z.enum(["test", "live"]).default("test"),
+  /** Separate HyperPay entity for mada cards; enables the mada choice on the payment page. / كيان مدى. */
+  HYPERPAY_MADA_ENTITY_ID: z.string().min(1).optional(),
   /** Optional: OpenAI-compatible LLM for the assistant (GPT-4o by default). Without it, answers come from the knowledge base. */
   LLM_API_KEY: z.string().min(1).optional(),
   LLM_BASE_URL: z.string().url().default("https://api.openai.com/v1"),
@@ -82,6 +84,7 @@ export function paymentProviders(c: Config): PaymentProvider[] {
     all.push(new HyperPayProvider({
       accessToken: c.HYPERPAY_ACCESS_TOKEN, entityId: c.HYPERPAY_ENTITY_ID, brands: c.HYPERPAY_BRANDS, webhookKeyHex: c.HYPERPAY_WEBHOOK_KEY,
       mode: c.HYPERPAY_MODE, widgetPageUrl: `${c.PUBLIC_APP_URL}/pay/hyperpay`,
+      ...(c.HYPERPAY_MADA_ENTITY_ID ? { madaEntityId: c.HYPERPAY_MADA_ENTITY_ID } : {}),
     }));
   }
   return [...all.filter((p) => p.name === c.PAYMENT_PROVIDER), ...all.filter((p) => p.name !== c.PAYMENT_PROVIDER)];

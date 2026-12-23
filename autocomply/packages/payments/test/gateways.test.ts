@@ -81,6 +81,29 @@ describe("HyperPay", () => {
     await expect(new HyperPayProvider(cfg, fakeFetch(200, { id: "x", result: { code: "200.300.404" } }, [])).createCheckout({ amount: 500, currency: "SAR", description: "d", reference: "r", callbackUrl: "c" })).rejects.toThrow();
   });
 
+  it("prepares a second checkout on the mada entity when configured", async () => {
+    const calls: Call[] = [];
+    let n = 0;
+    const fetchImpl = async (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => {
+      calls.push({ url, init });
+      n += 1;
+      const id = n === 1 ? "card0001" : "mada0002";
+      return { status: 200, json: async () => ({ id, result: { code: "000.200.100" } }) };
+    };
+    const hp = new HyperPayProvider({ ...cfg, madaEntityId: "ent-mada" }, fetchImpl);
+    const s = await hp.createCheckout({ amount: 11500, currency: "SAR", description: "d", reference: "inv:t:i", callbackUrl: "https://app/pay" });
+    expect(calls.map((c) => new URLSearchParams(c.init.body!).get("entityId")).sort()).toEqual(["ent", "ent-mada"]);
+    const u = new URL(s.url);
+    const ids = [u.searchParams.get("checkoutId"), u.searchParams.get("madaCheckoutId")];
+    expect(ids.sort()).toEqual(["card0001", "mada0002"]);
+    expect(s.providerId).toBe(u.searchParams.get("checkoutId"));
+    // Without a mada entity: one call, no mada id. / بدون كيان مدى: طلب واحد.
+    const one: Call[] = [];
+    const plain = await new HyperPayProvider(cfg, fakeFetch(200, { id: "card0003", result: { code: "000.200.100" } }, one)).createCheckout({ amount: 500, currency: "SAR", description: "d", reference: "r", callbackUrl: "c" });
+    expect(one).toHaveLength(1);
+    expect(new URL(plain.url).searchParams.has("madaCheckoutId")).toBe(false);
+  });
+
   it("decrypts and authenticates webhooks", () => {
     const hp = new HyperPayProvider(cfg);
     const payload = JSON.stringify({ type: "PAYMENT", payload: { id: "8ac7", paymentType: "DB", paymentBrand: "MADA", amount: "115.00", currency: "SAR", merchantTransactionId: "inv:t:i", result: { code: "000.000.000" }, timestamp: "2026-12-23 10:00:00+0000" } });
