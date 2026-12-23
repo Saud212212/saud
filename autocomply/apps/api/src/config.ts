@@ -1,3 +1,4 @@
+import { HyperPayProvider, MoyasarProvider, TapProvider, type PaymentProvider } from "@autocomply/payments";
 import { z } from "zod";
 
 /**
@@ -16,8 +17,18 @@ const schema = z.object({
   SECRETS_KEY: z.string().refine((v) => Buffer.from(v, "base64").length === 32, "SECRETS_KEY must be 32 bytes base64"),
   CORS_ORIGINS: z.string().default("http://localhost:3000"),
   PUBLIC_APP_URL: z.string().url().default("http://localhost:3000"),
-  MOYASAR_SECRET_KEY: z.string().min(1),
-  MOYASAR_WEBHOOK_SECRET: z.string().min(16),
+  /** Public base URL of this API (gateways POST webhooks here). / العنوان العام للواجهة البرمجية. */
+  PUBLIC_API_URL: z.string().url().default("http://localhost:4000"),
+  /** Gateway used for new checkouts. Every configured gateway still receives webhooks. / بوابة الدفع الافتراضية. */
+  PAYMENT_PROVIDER: z.enum(["moyasar", "tap", "hyperpay"]).default("moyasar"),
+  MOYASAR_SECRET_KEY: z.string().min(1).optional(),
+  MOYASAR_WEBHOOK_SECRET: z.string().min(16).optional(),
+  TAP_SECRET_KEY: z.string().min(1).optional(),
+  HYPERPAY_ACCESS_TOKEN: z.string().min(1).optional(),
+  HYPERPAY_ENTITY_ID: z.string().min(1).optional(),
+  HYPERPAY_BRANDS: z.string().default("VISA MASTER APPLEPAY"),
+  HYPERPAY_WEBHOOK_KEY: z.string().regex(/^[0-9a-fA-F]{64}$/).optional(),
+  HYPERPAY_MODE: z.enum(["test", "live"]).default("test"),
   /** Optional: OpenAI-compatible LLM for the assistant (GPT-4o by default). Without it, answers come from the knowledge base. */
   LLM_API_KEY: z.string().min(1).optional(),
   LLM_BASE_URL: z.string().url().default("https://api.openai.com/v1"),
@@ -28,7 +39,27 @@ const schema = z.object({
   TESSERACT_BIN: z.string().default("tesseract"),
   /** Dev only: accept invoices locally without calling ZATCA. Refused in production. */
   ZATCA_OFFLINE: z.enum(["true", "false"]).default("false").transform((v) => v === "true"),
-}).refine((c) => !(c.NODE_ENV === "production" && c.ZATCA_OFFLINE), { message: "ZATCA_OFFLINE is not allowed in production", path: ["ZATCA_OFFLINE"] });
+}).refine((c) => !(c.NODE_ENV === "production" && c.ZATCA_OFFLINE), { message: "ZATCA_OFFLINE is not allowed in production", path: ["ZATCA_OFFLINE"] })
+  .refine((c) => c.PAYMENT_PROVIDER !== "moyasar" || (c.MOYASAR_SECRET_KEY && c.MOYASAR_WEBHOOK_SECRET), { message: "Moyasar keys missing", path: ["MOYASAR_SECRET_KEY"] })
+  .refine((c) => c.PAYMENT_PROVIDER !== "tap" || c.TAP_SECRET_KEY, { message: "Tap key missing", path: ["TAP_SECRET_KEY"] })
+  .refine((c) => c.PAYMENT_PROVIDER !== "hyperpay" || (c.HYPERPAY_ACCESS_TOKEN && c.HYPERPAY_ENTITY_ID && c.HYPERPAY_WEBHOOK_KEY), { message: "HyperPay settings missing", path: ["HYPERPAY_ACCESS_TOKEN"] });
+
+/**
+ * Every gateway whose keys are set; the first is the one used for new checkouts.
+ * كل بوابات الدفع المضبوطة، والأولى هي المستخدمة للدفع الجديد.
+ */
+export function paymentProviders(c: Config): PaymentProvider[] {
+  const all: PaymentProvider[] = [];
+  if (c.MOYASAR_SECRET_KEY && c.MOYASAR_WEBHOOK_SECRET) all.push(new MoyasarProvider(c.MOYASAR_SECRET_KEY, c.MOYASAR_WEBHOOK_SECRET));
+  if (c.TAP_SECRET_KEY) all.push(new TapProvider(c.TAP_SECRET_KEY, `${c.PUBLIC_API_URL}/v1/webhooks/payments/tap`));
+  if (c.HYPERPAY_ACCESS_TOKEN && c.HYPERPAY_ENTITY_ID && c.HYPERPAY_WEBHOOK_KEY) {
+    all.push(new HyperPayProvider({
+      accessToken: c.HYPERPAY_ACCESS_TOKEN, entityId: c.HYPERPAY_ENTITY_ID, brands: c.HYPERPAY_BRANDS, webhookKeyHex: c.HYPERPAY_WEBHOOK_KEY,
+      mode: c.HYPERPAY_MODE, widgetPageUrl: `${c.PUBLIC_APP_URL}/pay/hyperpay`,
+    }));
+  }
+  return [...all.filter((p) => p.name === c.PAYMENT_PROVIDER), ...all.filter((p) => p.name !== c.PAYMENT_PROVIDER)];
+}
 
 export type Config = z.infer<typeof schema>;
 

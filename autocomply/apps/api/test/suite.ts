@@ -1,10 +1,12 @@
 import type { FastifyInstance } from "fastify";
 import { describe, expect, it } from "vitest";
+import { createCipheriv, createHmac, randomBytes } from "node:crypto";
 import { totpCode } from "@autocomply/auth";
+import { tapHashInput } from "@autocomply/payments";
 import { readQr, sha256Base64, stripForHash } from "@autocomply/zatca";
 import type { ModulesStore } from "../src/store/modules-types.js";
 import type { Store } from "../src/store/types.js";
-import { makeApp, onboardTestEgs, signupBody, WEBHOOK_SECRET } from "./harness.js";
+import { HYPERPAY_KEY, makeApp, onboardTestEgs, signupBody, TAP_SECRET, WEBHOOK_SECRET } from "./harness.js";
 
 type Ctx = Awaited<ReturnType<typeof makeApp>>;
 
@@ -207,6 +209,31 @@ export function apiSuite(name: string, makeStores: () => { store: Store; modules
       const after = (await app.inject({ method: "GET", url: `/v1/invoices/${inv.id}`, headers: auth(s.accessToken) })).json();
       expect(after.amountPaid).toBe(11500);
       expect((await app.inject({ method: "POST", url: `/v1/invoices/${inv.id}/payment-link`, headers: auth(s.accessToken) })).statusCode).toBe(409);
+    });
+
+    it("accepts Tap and HyperPay webhooks on their own routes", async () => {
+      const { app, store } = await setup();
+      const s = await signup(app);
+      await onboardTestEgs(store, s.tenantId);
+      const inv = (await app.inject({ method: "POST", url: "/v1/invoices", headers: auth(s.accessToken), payload: simplified })).json();
+      const ref = `inv:${s.tenantId}:${inv.id}`;
+
+      // Tap: 50 SAR, hashstring signed with the secret key.
+      const charge = { id: `chg_${inv.id}`, status: "CAPTURED", amount: 50, currency: "SAR", reference: { gateway: "", payment: "p1" }, transaction: { created: "1798000000000" }, metadata: { udf1: ref } };
+      const sig = createHmac("sha256", TAP_SECRET).update(tapHashInput(charge)).digest("hex");
+      const tap = (h: string) => app.inject({ method: "POST", url: "/v1/webhooks/payments/tap", headers: { "content-type": "application/json", hashstring: h }, payload: JSON.stringify(charge) });
+      expect((await tap("0".repeat(64))).statusCode).toBe(401);
+      expect((await tap(sig)).json()).toEqual({ ok: true });
+
+      // HyperPay: the rest (65 SAR), encrypted text/plain body.
+      const iv = randomBytes(12);
+      const c = createCipheriv("aes-256-gcm", Buffer.from(HYPERPAY_KEY, "hex"), iv);
+      const plain = JSON.stringify({ type: "PAYMENT", payload: { id: `hp_${inv.id}`, paymentType: "DB", amount: "65.00", currency: "SAR", merchantTransactionId: ref, result: { code: "000.000.000" } } });
+      const body = Buffer.concat([c.update(plain), c.final()]).toString("hex");
+      const hp = await app.inject({ method: "POST", url: "/v1/webhooks/payments/hyperpay", headers: { "content-type": "text/plain", "x-initialization-vector": iv.toString("hex"), "x-authentication-tag": c.getAuthTag().toString("hex") }, payload: body });
+      expect(hp.json()).toEqual({ ok: true });
+      expect((await app.inject({ method: "GET", url: `/v1/invoices/${inv.id}`, headers: auth(s.accessToken) })).json().amountPaid).toBe(11500);
+      expect((await app.inject({ method: "POST", url: "/v1/webhooks/payments/paypal", headers: { "content-type": "application/json" }, payload: "{}" })).statusCode).toBe(404);
     });
 
     it("activates subscriptions only for the exact plan price", async () => {

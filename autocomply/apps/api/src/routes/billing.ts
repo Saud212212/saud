@@ -1,7 +1,7 @@
-import type { FastifyPluginAsync } from "fastify";
+import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { PLAN_IDS, PLANS, priceWithVat, type PlanId } from "@autocomply/auth";
-import { platformFee, WebhookAuthError } from "@autocomply/payments";
+import { platformFee, WebhookAuthError, type PaymentProvider } from "@autocomply/payments";
 import type { AppContext } from "../app.js";
 
 const BILLING_PERIOD_MS = 30 * 86_400_000;
@@ -29,17 +29,22 @@ export const billingRoutes = (ctx: AppContext): FastifyPluginAsync => async (app
     return { url: session.url };
   });
 
-  app.post("/webhooks/payments", { config: { rateLimit: { max: 600, timeWindow: "1 minute" } } }, async (req, reply) => {
+  /**
+   * Gateway webhooks. `/webhooks/payments` is the default gateway; `/webhooks/payments/:provider`
+   * serves any configured one (tap, hyperpay, moyasar).
+   * استقبال إشعارات بوابات الدفع.
+   */
+  const gateways = new Map([ctx.payments, ...(ctx.extraPaymentProviders ?? [])].map((p) => [p.name, p]));
+  const handle = async (provider: PaymentProvider, req: FastifyRequest, reply: FastifyReply) => {
     let event;
     try {
-      event = ctx.payments.parseWebhook(req.rawBody ?? "", req.headers as Record<string, string | undefined>);
+      event = provider.parseWebhook(req.rawBody ?? "", req.headers as Record<string, string | undefined>);
     } catch (e) {
       if (e instanceof WebhookAuthError) return reply.status(401).send({ error: "UNAUTHORIZED" });
       throw e;
     }
     if (event.status !== "PAID" || !event.reference) return reply.status(202).send({ ignored: true });
-    if (!(await ctx.store.claimWebhookEvent(`${event.providerPaymentId}:${event.status}`, ctx.payments.name))) return { duplicate: true };
-
+    if (!(await ctx.store.claimWebhookEvent(`${event.providerPaymentId}:${event.status}`, provider.name))) return { duplicate: true };
     const [kind, tenantId, target] = event.reference.split(":");
     if (!tenantId || !target || !/^[0-9a-f-]{36}$/i.test(tenantId)) return reply.status(202).send({ ignored: true });
 
@@ -58,12 +63,19 @@ export const billingRoutes = (ctx: AppContext): FastifyPluginAsync => async (app
       const inv = await ctx.store.getInvoice(tenantId, target);
       if (!inv) return reply.status(202).send({ ignored: true });
       await ctx.store.recordInvoicePayment(tenantId, inv.id, {
-        provider: ctx.payments.name, providerPaymentId: event.providerPaymentId, amount: event.amount, platformFee: platformFee(event.amount),
+        provider: provider.name, providerPaymentId: event.providerPaymentId, amount: event.amount, platformFee: platformFee(event.amount),
         method: event.method, receivedAt: event.occurredAt,
       });
       await ctx.store.appendAudit(tenantId, { actorUserId: null, action: "invoice.paid", entity: "invoice", entityId: inv.id, ip: req.ip, metadata: { amount: event.amount } });
       return { ok: true };
     }
     return reply.status(202).send({ ignored: true });
+  };
+
+  app.post("/webhooks/payments", { config: { rateLimit: { max: 600, timeWindow: "1 minute" } } }, (req, reply) => handle(ctx.payments, req, reply));
+  app.post("/webhooks/payments/:provider", { config: { rateLimit: { max: 600, timeWindow: "1 minute" } } }, (req, reply) => {
+    const provider = gateways.get((req.params as { provider: string }).provider);
+    if (!provider) return reply.status(404).send({ error: "UNKNOWN_PROVIDER" });
+    return handle(provider, req, reply);
   });
 };

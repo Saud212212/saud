@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { vi } from "vitest";
 import type { SubmissionResult } from "@autocomply/zatca";
-import { MoyasarProvider } from "@autocomply/payments";
+import { HyperPayProvider, MoyasarProvider, TapProvider } from "@autocomply/payments";
 import { buildApp, type AppDeps } from "../src/app.js";
 import { MemoryStore } from "../src/store/memory.js";
 import { MemoryModulesStore } from "../src/store/modules-memory.js";
@@ -14,6 +14,8 @@ import { TEST_CERTIFICATE_PEM, TEST_PRIVATE_KEY_PEM } from "../../../packages/za
 export const JWT_SECRET = "integration-test-secret-at-least-32-chars!!";
 export const SECRETS_KEY = randomBytes(32).toString("base64");
 export const WEBHOOK_SECRET = "webhook-secret-123456";
+export const TAP_SECRET = "sk_test_tap_secret";
+export const HYPERPAY_KEY = "a".repeat(64);
 
 export class FakeSubmitter implements ZatcaSubmitter {
   calls: { mode: string; uuid: string }[] = [];
@@ -31,7 +33,12 @@ export async function makeApp(store: Store, clock?: () => Date, modules?: Module
   const submitter = new FakeSubmitter();
   const fetchMock = vi.fn().mockResolvedValue({ status: 201, json: async () => ({ id: "moy_inv_1", url: "https://checkout.moyasar.test/1", status: "initiated" }) });
   const app = await buildApp({
-    store, modules: modules ?? new MemoryModulesStore(store as MemoryStore), ...extra, submitter, payments: new MoyasarProvider("sk_test", WEBHOOK_SECRET, fetchMock), jwtSecret: JWT_SECRET, secretsKey: SECRETS_KEY,
+    store, modules: modules ?? new MemoryModulesStore(store as MemoryStore), ...extra, submitter, payments: new MoyasarProvider("sk_test", WEBHOOK_SECRET, fetchMock),
+    extraPaymentProviders: [
+      new TapProvider(TAP_SECRET, "http://localhost:4000/v1/webhooks/payments/tap"),
+      new HyperPayProvider({ accessToken: "t", entityId: "e", brands: "VISA MASTER", webhookKeyHex: HYPERPAY_KEY, mode: "test", widgetPageUrl: "http://localhost:3000/pay/hyperpay" }),
+    ],
+    jwtSecret: JWT_SECRET, secretsKey: SECRETS_KEY,
     corsOrigins: ["http://localhost:3000"], publicAppUrl: "http://localhost:3000", ...(clock ? { clock } : {}),
   });
   return { app, submitter, fetchMock };

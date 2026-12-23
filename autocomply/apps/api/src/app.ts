@@ -43,7 +43,10 @@ export interface AppDeps {
   ocr?: OcrEngine;
   /** null = assistant answers from the knowledge base only. / بدون نموذج: الإجابة من قاعدة المعرفة. */
   chatModel?: ChatModel | null;
+  /** Gateway for new checkouts. / بوابة الدفع للدفعات الجديدة. */
   payments: PaymentProvider;
+  /** Other configured gateways: they still receive webhooks. / بوابات أخرى تستقبل الويب هوك. */
+  extraPaymentProviders?: PaymentProvider[];
   submitter: ZatcaSubmitter;
   onboarding?: EgsOnboardingService;
   jwtSecret: string;
@@ -94,6 +97,12 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     } catch {
       done(Object.assign(new Error("Invalid JSON body"), { statusCode: 400 }), undefined);
     }
+  });
+
+  // HyperPay posts its encrypted webhook as hex in text/plain. / ويب هوك هايبر باي نص عادي.
+  app.addContentTypeParser("text/plain", { parseAs: "string", bodyLimit: 256 * 1024 }, (req, body, done) => {
+    req.rawBody = typeof body === "string" ? body : body.toString("utf8");
+    done(null, req.rawBody);
   });
 
   app.addHook("onRequest", async (req, reply) => {

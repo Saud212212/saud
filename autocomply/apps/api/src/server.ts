@@ -1,9 +1,8 @@
 import { OpenAiCompatibleModel, TesseractCliEngine } from "@autocomply/ai";
 import { createPrismaClient } from "@autocomply/db";
-import { MoyasarProvider } from "@autocomply/payments";
 import { ZatcaClient } from "@autocomply/zatca";
 import { buildApp } from "./app.js";
-import { loadConfig } from "./config.js";
+import { loadConfig, paymentProviders } from "./config.js";
 import { ActivationService } from "./services/activation.js";
 import { EgsOnboardingService, OpenSslCsrGenerator } from "./services/egs-onboarding.js";
 import { PrismaModulesStore } from "./store/modules-prisma.js";
@@ -17,6 +16,7 @@ const appDb = createPrismaClient(config.DATABASE_URL_APP);
 const store = new PrismaStore(system, appDb);
 const modules = new PrismaModulesStore(system, appDb);
 
+const gateways = paymentProviders(config);
 const app = await buildApp({
   store,
   modules,
@@ -29,7 +29,8 @@ const app = await buildApp({
       }, config.SECRETS_KEY),
   ...(config.TESSERACT_BIN ? { ocr: new TesseractCliEngine(config.TESSERACT_BIN) } : {}),
   chatModel: config.LLM_API_KEY ? new OpenAiCompatibleModel(config.LLM_API_KEY, config.LLM_MODEL, config.LLM_BASE_URL) : null,
-  payments: new MoyasarProvider(config.MOYASAR_SECRET_KEY, config.MOYASAR_WEBHOOK_SECRET),
+  payments: gateways[0]!,
+  extraPaymentProviders: gateways.slice(1),
   submitter: config.ZATCA_OFFLINE ? new OfflineZatcaSubmitter() : new LiveZatcaSubmitter(),
   onboarding: new EgsOnboardingService(store, new OpenSslCsrGenerator(), {
     requestComplianceCsid: (env, csr, otp) => new ZatcaClient(env).requestComplianceCsid(csr, otp),
