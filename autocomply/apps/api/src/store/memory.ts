@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Role } from "@autocomply/auth";
 import type {
-  AuditEntry, ChainContext, DashboardStats, EgsRecord, InvoiceRecord, InvoiceStatus, NewInvoiceData, PaymentInput,
+  AuditEntry, ChainContext, DashboardStats, EgsRecord, InvoiceRecord, MonthlyTotal, InvoiceStatus, NewInvoiceData, PaymentInput,
   SessionRecord, SignupInput, Store, SubscriptionRecord, TenantRecord, UserRecord,
 } from "./types.js";
 
@@ -164,6 +164,21 @@ export class MemoryStore implements Store {
       rejected: all.filter((i) => i.status === "REJECTED").length,
       pendingRetry: all.filter((i) => i.status === "PENDING_RETRY").length,
     };
+  }
+  async monthlyTotals(tenantId: string, since: Date) {
+    const by = new Map<string, MonthlyTotal>();
+    for (const i of this.invoices.values()) {
+      if (i.tenantId !== tenantId || i.issuedAt < since || i.status === "REJECTED") continue;
+      const month = i.issuedAt.toISOString().slice(0, 7);
+      const m = by.get(month) ?? { month, invoices: 0, sales: 0, vat: 0, collected: 0 };
+      const sign = i.kind === "credit_note" ? -1 : 1;
+      m.invoices += 1;
+      m.sales += sign * i.totalExclVat;
+      m.vat += sign * i.totalVat;
+      m.collected += i.kind === "invoice" ? i.amountPaid : 0;
+      by.set(month, m);
+    }
+    return [...by.values()].sort((a, b) => a.month.localeCompare(b.month));
   }
   async appendAudit(tenantId: string, e: AuditEntry) { this.audit.push({ ...e, tenantId, at: new Date() }); }
 }

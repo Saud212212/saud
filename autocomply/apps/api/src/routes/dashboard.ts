@@ -1,4 +1,5 @@
 import type { FastifyPluginAsync } from "fastify";
+import { z } from "zod";
 import { isSubscriptionActive, PLANS } from "@autocomply/auth";
 import { daysUntil, vatDeadline, zakatDeadline } from "@autocomply/compliance-core";
 import type { AppContext } from "../app.js";
@@ -17,7 +18,29 @@ export function complianceScore(i: { egsOnboarded: boolean; rejected: number; pe
   return { score: Math.max(0, 100 - findings.reduce((s, f) => s + f.points, 0)), findings };
 }
 
+/**
+ * Fill the last `months` calendar months (oldest first), zeros where there were no invoices.
+ * سلسلة الأشهر الأخيرة مع أصفار للأشهر الخالية.
+ */
+export function fillMonths<T extends { month: string }>(rows: T[], now: Date, months: number, empty: (month: string) => T): T[] {
+  const byMonth = new Map(rows.map((r) => [r.month, r]));
+  return Array.from({ length: months }, (_, k) => {
+    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - (months - 1 - k), 1));
+    const key = d.toISOString().slice(0, 7);
+    return byMonth.get(key) ?? empty(key);
+  });
+}
+
 export const dashboardRoutes = (ctx: AppContext): FastifyPluginAsync => async (app) => {
+  /** Monthly series for charts (amounts in halalas). / بيانات الرسوم البيانية الشهرية. */
+  app.get("/series", { preHandler: ctx.requires("invoice:read") }, async (req) => {
+    const { months } = z.object({ months: z.coerce.number().int().min(1).max(24).default(12) }).parse(req.query);
+    const now = ctx.now();
+    const since = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - (months - 1), 1));
+    const rows = await ctx.store.monthlyTotals(req.auth!.tenantId, since);
+    return { months: fillMonths(rows, now, months, (month) => ({ month, invoices: 0, sales: 0, vat: 0, collected: 0 })) };
+  });
+
   app.get("/", { preHandler: ctx.requires("invoice:read") }, async (req) => {
     const tid = req.auth!.tenantId;
     const now = ctx.now();

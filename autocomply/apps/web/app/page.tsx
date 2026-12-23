@@ -2,16 +2,18 @@ import Link from "next/link";
 import { api } from "@/lib/api";
 import { date, sar, STATUS_AR } from "@/lib/format";
 import type { Dashboard, Invoice, Me, Overview } from "@/lib/types";
+import { SalesChart, SeriesTable, VatChart, type MonthPoint } from "./charts";
 import { Badge, Card, HealthGauge, Stat } from "./components";
 import { SEVERITY_TONE, Shell, Table } from "./shell";
 
 /** Main dashboard (server component). / لوحة التحكم الرئيسية. */
 export default async function DashboardPage({ searchParams }: { searchParams: Promise<{ issued?: string }> }) {
-  const [dash, me, overview, invoices, sp] = await Promise.all([
+  const [dash, me, overview, invoices, series, sp] = await Promise.all([
     api<Dashboard>("/v1/dashboard"),
     api<Me>("/v1/auth/me"),
     api<Overview>("/v1/compliance/overview"),
     api<{ items: Invoice[] }>("/v1/invoices?limit=8"),
+    api<{ months: MonthPoint[] }>("/v1/dashboard/series?months=12"),
     searchParams,
   ]);
   return (
@@ -39,6 +41,16 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
           <Stat label="صافي ضريبة القيمة المضافة للفترة" value={sar(overview.vat.netVatDue)} hint={`يُسدَّد قبل ${date(overview.vat.dueDate)}`} />
           <Stat label="نسبة التوطين" value={`${overview.nitaqat.ratePct}٪`} hint={`${overview.employees} موظف نشط`} />
         </div>
+      </div>
+
+      <div className="mt-6 grid gap-6 lg:grid-cols-2">
+        <Card title="المبيعات والتحصيل — آخر 12 شهراً">
+          <SalesChart data={series.months} />
+          <SeriesTable data={series.months} />
+        </Card>
+        <Card title="ضريبة القيمة المضافة على المبيعات — شهرياً">
+          <VatChart data={series.months} />
+        </Card>
       </div>
 
       <Card title={`التنبيهات (${overview.alerts.length})`} className="mt-6">

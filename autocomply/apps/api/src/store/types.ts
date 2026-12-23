@@ -120,6 +120,15 @@ export interface InvoiceRecord {
   zatcaResponse: unknown;
 }
 
+export interface MonthlyTotal {
+  /** "YYYY-MM" */
+  month: string;
+  invoices: number;
+  sales: number;
+  vat: number;
+  collected: number;
+}
+
 export interface ChainContext {
   egs: EgsRecord;
   icv: number;
@@ -197,6 +206,8 @@ export interface Store {
   issueInvoice(tenantId: string, egsId: string, build: (ctx: ChainContext) => NewInvoiceData): Promise<InvoiceRecord>;
   updateInvoiceSubmission(tenantId: string, invoiceId: string, status: InvoiceStatus, response: unknown, replacementXml?: string): Promise<void>;
   listInvoices(tenantId: string, limit: number, offset: number): Promise<InvoiceRecord[]>;
+  /** Net sales / VAT / count / collected per calendar month (UTC) since `since`. / إجماليات شهرية. */
+  monthlyTotals(tenantId: string, since: Date): Promise<MonthlyTotal[]>;
   getInvoice(tenantId: string, invoiceId: string): Promise<InvoiceRecord | null>;
   getInvoiceXml(tenantId: string, invoiceId: string): Promise<string | null>;
   /** Idempotent on (provider, providerPaymentId). Returns false if already recorded. */

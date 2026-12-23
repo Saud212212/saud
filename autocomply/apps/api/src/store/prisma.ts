@@ -1,7 +1,7 @@
 import { withTenant, Prisma, type PrismaClient, type TenantTx } from "@autocomply/db";
 import type {
   AuditEntry, ChainContext, DashboardStats, EgsRecord, InvoiceRecord, InvoiceStatus, NewInvoiceData, PaymentInput,
-  SignupInput, Store, UserRecord, SubscriptionRecord,
+  MonthlyTotal, SignupInput, Store, UserRecord, SubscriptionRecord,
 } from "./types.js";
 
 /**
@@ -176,6 +176,20 @@ export class PrismaStore implements Store {
       return true;
     });
   }
+  async monthlyTotals(tenantId: string, since: Date): Promise<MonthlyTotal[]> {
+    return this.t(tenantId, async (tx) => {
+      const rows = await tx.$queryRaw<{ month: string; n: bigint; sales: bigint | null; vat: bigint | null; collected: bigint | null }[]>`
+        SELECT to_char(date_trunc('month', "issuedAt" AT TIME ZONE 'UTC'), 'YYYY-MM') AS month,
+               count(*) AS n,
+               sum(CASE WHEN kind = 'credit_note' THEN -"totalExclVat" ELSE "totalExclVat" END) AS sales,
+               sum(CASE WHEN kind = 'credit_note' THEN -"totalVat" ELSE "totalVat" END) AS vat,
+               sum(CASE WHEN kind = 'invoice' THEN "amountPaid" ELSE 0 END) AS collected
+        FROM invoices WHERE "tenantId" = ${tenantId}::uuid AND "issuedAt" >= ${since} AND status <> 'REJECTED'
+        GROUP BY 1 ORDER BY 1`;
+      return rows.map((r) => ({ month: r.month, invoices: Number(r.n), sales: Number(r.sales ?? 0), vat: Number(r.vat ?? 0), collected: Number(r.collected ?? 0) }));
+    });
+  }
+
   async dashboard(tenantId: string, monthStart: Date): Promise<DashboardStats> {
     return this.t(tenantId, async (tx) => {
       const [month] = await tx.$queryRaw<{ n: bigint; revenue: bigint | null; vat: bigint | null }[]>`

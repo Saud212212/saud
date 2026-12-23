@@ -142,6 +142,13 @@ export function apiSuite(name: string, makeStores: () => { store: Store; modules
       expect(submitter.calls.map((c) => c.mode)).toEqual(["report", "report"]);
       const list = await app.inject({ method: "GET", url: "/v1/invoices", headers: auth(s.accessToken) });
       expect(list.json().items).toHaveLength(2);
+
+      // Chart series: last 6 months, current month holds both invoices, earlier months zero-filled.
+      const series = (await app.inject({ method: "GET", url: "/v1/dashboard/series?months=6", headers: auth(s.accessToken) })).json();
+      expect(series.months).toHaveLength(6);
+      expect(series.months.at(-1)).toMatchObject({ invoices: 2, sales: 20000, vat: 3000 });
+      expect(series.months[0]).toMatchObject({ invoices: 0, sales: 0 });
+      expect((await app.inject({ method: "GET", url: "/v1/dashboard/series?months=99", headers: auth(s.accessToken) })).statusCode).toBe(400);
     });
 
     it("validates standard invoices and clears them", async () => {
