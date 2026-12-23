@@ -1,0 +1,52 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: autocomply-web, labels: { app: autocomply-web } }
+spec:
+  replicas: 3
+  revisionHistoryLimit: 5
+  strategy: { rollingUpdate: { maxSurge: 1, maxUnavailable: 0 } }
+  selector: { matchLabels: { app: autocomply-web } }
+  template:
+    metadata: { labels: { app: autocomply-web } }
+    spec:
+      serviceAccountName: autocomply-web
+      automountServiceAccountToken: false
+      securityContext: { runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000, seccompProfile: { type: RuntimeDefault } }
+      topologySpreadConstraints:
+        - { maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: ScheduleAnyway, labelSelector: { matchLabels: { app: autocomply-web } } }
+      containers:
+        - name: web
+          image: autocomply
+          workingDir: /app/apps/web
+          command: ["node_modules/.bin/next", "start", "-p", "3000"]
+          ports: [{ name: http, containerPort: 3000 }]
+          envFrom: [{ configMapRef: { name: autocomply-config } }]
+          readinessProbe: { tcpSocket: { port: http }, periodSeconds: 5 }
+          livenessProbe: { tcpSocket: { port: http }, initialDelaySeconds: 20, periodSeconds: 10, failureThreshold: 6 }
+          resources: { requests: { cpu: 200m, memory: 384Mi }, limits: { memory: 1Gi } }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ["ALL"] } }
+          volumeMounts: [{ name: tmp, mountPath: /tmp }, { name: next-cache, mountPath: /app/apps/web/.next/cache }]
+      volumes: [{ name: tmp, emptyDir: { sizeLimit: 128Mi } }, { name: next-cache, emptyDir: { sizeLimit: 512Mi } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: autocomply-web }
+spec:
+  selector: { app: autocomply-web }
+  ports: [{ name: http, port: 3000, targetPort: http }]
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: { name: autocomply-web }
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: autocomply-web }
+  minReplicas: 3
+  maxReplicas: 20
+  metrics: [{ type: Resource, resource: { name: cpu, target: { type: Utilization, averageUtilization: 65 } } }]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: autocomply-web }
+spec:
+  minAvailable: 2
+  selector: { matchLabels: { app: autocomply-web } }

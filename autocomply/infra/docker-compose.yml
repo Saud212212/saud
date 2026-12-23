@@ -25,7 +25,7 @@ services:
     image: redis:7
   migrate:
     <<: *app
-    command: ["pnpm", "--filter", "@autocomply/db", "exec", "prisma", "migrate", "deploy"]
+    command: ["pnpm", "--filter", "@autocomply/db", "migrate:deploy"]
     restart: "no"
   api:
     <<: *app

@@ -1,0 +1,51 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: autocomply-api, labels: { app: autocomply-api } }
+spec:
+  replicas: 3
+  revisionHistoryLimit: 5
+  strategy: { rollingUpdate: { maxSurge: 1, maxUnavailable: 0 } }
+  selector: { matchLabels: { app: autocomply-api } }
+  template:
+    metadata: { labels: { app: autocomply-api } }
+    spec:
+      serviceAccountName: autocomply-api
+      securityContext: { runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000, seccompProfile: { type: RuntimeDefault } }
+      topologySpreadConstraints:
+        - { maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: ScheduleAnyway, labelSelector: { matchLabels: { app: autocomply-api } } }
+      containers:
+        - name: api
+          image: autocomply
+          workingDir: /app/apps/api
+          command: ["node_modules/.bin/tsx", "src/server.ts"]
+          ports: [{ name: http, containerPort: 4000 }]
+          envFrom: [{ configMapRef: { name: autocomply-config } }, { secretRef: { name: autocomply-env } }]
+          readinessProbe: { httpGet: { path: /health, port: http }, periodSeconds: 5, failureThreshold: 3 }
+          livenessProbe: { httpGet: { path: /health, port: http }, initialDelaySeconds: 20, periodSeconds: 10, failureThreshold: 6 }
+          resources: { requests: { cpu: 250m, memory: 384Mi }, limits: { memory: 1Gi } }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ["ALL"] } }
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+      volumes: [{ name: tmp, emptyDir: { sizeLimit: 256Mi } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: autocomply-api }
+spec:
+  selector: { app: autocomply-api }
+  ports: [{ name: http, port: 4000, targetPort: http }]
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: { name: autocomply-api }
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: autocomply-api }
+  minReplicas: 3
+  maxReplicas: 30
+  metrics: [{ type: Resource, resource: { name: cpu, target: { type: Utilization, averageUtilization: 65 } } }]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: autocomply-api }
+spec:
+  minAvailable: 2
+  selector: { matchLabels: { app: autocomply-api } }

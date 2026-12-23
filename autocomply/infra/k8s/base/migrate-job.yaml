@@ -1,0 +1,24 @@
+# Run before each release: applies new migrations, then the idempotent system-access policies.
+# يُشغَّل قبل كل إصدار: الترحيلات ثم سياسات دور النظام.
+apiVersion: batch/v1
+kind: Job
+metadata: { name: autocomply-migrate }
+spec:
+  backoffLimit: 2
+  ttlSecondsAfterFinished: 86400
+  template:
+    spec:
+      restartPolicy: Never
+      serviceAccountName: autocomply-migrate
+      securityContext: { runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: migrate
+          image: autocomply
+          workingDir: /app/packages/db
+          command: ["sh", "-c", "node_modules/.bin/prisma migrate deploy && node_modules/.bin/prisma db execute --file ../../infra/sql/system-access.sql"]
+          envFrom: [{ configMapRef: { name: autocomply-config } }, { secretRef: { name: autocomply-env } }]
+          env: [{ name: HOME, value: /tmp }]
+          resources: { requests: { cpu: 100m, memory: 256Mi }, limits: { memory: 512Mi } }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ["ALL"] } }
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+      volumes: [{ name: tmp, emptyDir: {} }]

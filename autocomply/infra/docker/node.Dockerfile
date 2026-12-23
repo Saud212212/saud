@@ -14,8 +14,12 @@ FROM node:22-bookworm-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends openssl tesseract-ocr tesseract-ocr-ara tesseract-ocr-eng ca-certificates \
  && rm -rf /var/lib/apt/lists/*
-ENV NODE_ENV=production PNPM_HOME=/pnpm PATH=/pnpm:$PATH NEXT_TELEMETRY_DISABLED=1
-RUN corepack enable
+ENV NODE_ENV=production PNPM_HOME=/pnpm PATH=/pnpm:$PATH NEXT_TELEMETRY_DISABLED=1 COREPACK_HOME=/opt/corepack
+# Fetch pnpm at build time so containers never download it at start-up. / تنزيل pnpm أثناء البناء.
+RUN corepack enable && corepack prepare pnpm@10.28.0 --activate && chmod -R a+rX /opt/corepack
+# Amazon RDS certificate authorities, so database TLS can be verified (sslmode=verify-full).
+# Kubernetes sets NODE_EXTRA_CA_CERTS to this file. / شهادات RDS للتحقق من اتصال قاعدة البيانات.
+ADD --chmod=644 https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem /etc/ssl/certs/rds-global-bundle.pem
 WORKDIR /app
 COPY --from=build --chown=node:node /app /app
 USER node

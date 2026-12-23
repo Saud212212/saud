@@ -24,6 +24,8 @@ jobs:
       PGUSER: postgres
       PGPASSWORD: postgres
       TURBO_TELEMETRY_DISABLED: "1"
+      # Like Amazon RDS: the system role has no BYPASSRLS and uses the system_access policy.
+      TEST_OWNER_BYPASSRLS: "0"
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -38,3 +40,18 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm audit --prod --audit-level high
+
+  infra:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: autocomply/infra } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - run: terraform -chdir=terraform fmt -check -recursive
+      - run: terraform -chdir=terraform init -backend=false && terraform -chdir=terraform validate
+      - name: Validate Kubernetes manifests
+        run: |
+          go install github.com/yannh/kubeconform/cmd/kubeconform@v0.8.0
+          kubectl kustomize k8s/overlays/prod | "$(go env GOPATH)/bin/kubeconform" -strict -summary \
+            -schema-location default \
+            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
