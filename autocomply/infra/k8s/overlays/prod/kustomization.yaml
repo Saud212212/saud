@@ -17,6 +17,8 @@ configMapGenerator:
       - PUBLIC_APP_URL=https://app.autocomply.sa
       - PUBLIC_API_URL=https://api.autocomply.sa
       - CORS_ORIGINS=https://app.autocomply.sa
+      - ARCHIVE_BUCKET=<terraform output archive_bucket>
+      - ARCHIVE_REGION=<saudi-region-code>
 patches:
   - target: { kind: SecretStore, name: aws }
     patch: |-

@@ -280,7 +280,8 @@ model Invoice {
   totalVat          BigInt
   totalInclVat      BigInt
   amountPaid        BigInt         @default(0)
-  /// Signed (or ZATCA-cleared) XML. Retained ≥ 6 years per VAT Implementing Regulations. / أرشفة.
+  /// Signed (or ZATCA-cleared) XML. Kept 7 years (the law requires at least 6): the database refuses to
+  /// delete a younger invoice or change the XML once cleared/reported. / تُحفظ 7 سنوات ولا تُعدَّل بعد الاعتماد.
   xml               String
   qr                String
   zatcaResponse     Json?
@@ -288,6 +289,9 @@ model Invoice {
   retryCount        Int            @default(0)
   lastRetryAt       DateTime?
   issuedAt          DateTime
+  /// Copied to the write-once archive (S3 Object Lock) at this time, under archiveKey. / وقت النسخ إلى الأرشيف.
+  archivedAt        DateTime?
+  archiveKey        String?
   createdAt         DateTime       @default(now())
 
   tenant   Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict)

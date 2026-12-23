@@ -148,9 +148,24 @@ export type StoreOrderStatus = "PROCESSING" | "ISSUED" | "WAITING" | "REVIEW" | 
 export interface StoreConnectionRecord { id: string; platform: "salla" | "zid"; name: string; externalStoreId: string | null; lastEventAt: Date | null; createdAt: Date }
 export interface StoreOrderRecord { id: string; connectionId: string; externalOrderId: string; orderNumber: string | null; status: StoreOrderStatus; reason: string | null; invoiceId: string | null; updatedAt: Date }
 
+export interface ArchiveCandidate { id: string; tenantId: string; number: string; uuid: string; issuedAt: Date; xml: string }
+export interface ExportInvoice {
+  number: string; uuid: string; issuedAt: Date; profile: string; kind: string; status: string; customerName: string | null;
+  billingReference: string | null; totalExclVat: number; totalVat: number; totalInclVat: number; amountPaid: number; xml: string;
+}
+
 export interface ApiKeyRecord { id: string; name: string; prefix: string; lastUsedAt: Date | null; revokedAt: Date | null; createdAt: Date }
 
 export interface ModulesStore {
+  // ---- invoice archive & export / الأرشفة والتصدير ----
+  /** System scope: cleared/reported invoices not yet in the write-once archive, oldest first. */
+  listUnarchivedInvoices(limit: number): Promise<ArchiveCandidate[]>;
+  markInvoiceArchived(id: string, key: string, at: Date): Promise<void>;
+  /** How many of the tenant's final invoices are archived / still waiting. */
+  archiveBacklog(tenantId: string): Promise<{ archived: number; pending: number }>;
+  /** Invoices issued in [from, to), oldest first, at most limit (+1 to detect overflow). */
+  listInvoicesForExport(tenantId: string, from: Date, to: Date, limit: number): Promise<ExportInvoice[]>;
+
   // ---- e-commerce connectors / ربط المتاجر ----
   createStoreConnection(tenantId: string, c: { platform: "salla" | "zid"; name: string; externalStoreId: string | null; secretEnc: string }): Promise<StoreConnectionRecord>;
   listStoreConnections(tenantId: string): Promise<StoreConnectionRecord[]>;

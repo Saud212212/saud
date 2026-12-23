@@ -25,6 +25,7 @@ export class MemoryModulesStore implements ModulesStore {
   bank = new Map<string, Owned<BankTxRecord>>();
   complianceIds = new Map<string, string>();
   apiKeys = new Map<string, Owned<ApiKeyRecord> & { keyHash: string }>();
+  archived = new Map<string, { key: string; at: Date }>();
   storeConns = new Map<string, StoreConnectionRecord & { tenantId: string; secretEnc: string }>();
   storeOrders = new Map<string, StoreOrderRecord & { tenantId: string }>();
 
@@ -36,6 +37,28 @@ export class MemoryModulesStore implements ModulesStore {
   private static clean<T extends { tenantId: string }>(v: T): Omit<T, "tenantId"> {
     const { tenantId: _t, ...rest } = v;
     return rest;
+  }
+
+  async listUnarchivedInvoices(limit: number) {
+    return [...this.core.invoices.values()]
+      .filter((i) => (i.status === "CLEARED" || i.status === "REPORTED") && !this.archived.has(i.id))
+      .sort((a, b) => a.issuedAt.getTime() - b.issuedAt.getTime()).slice(0, limit)
+      .map((i) => ({ id: i.id, tenantId: i.tenantId, number: i.number, uuid: i.uuid, issuedAt: i.issuedAt, xml: i.xml }));
+  }
+  async markInvoiceArchived(id: string, key: string, at: Date) { this.archived.set(id, { key, at }); }
+  async archiveBacklog(t: string) {
+    const final = [...this.core.invoices.values()].filter((i) => i.tenantId === t && (i.status === "CLEARED" || i.status === "REPORTED"));
+    const archived = final.filter((i) => this.archived.has(i.id)).length;
+    return { archived, pending: final.length - archived };
+  }
+  async listInvoicesForExport(t: string, from: Date, to: Date, limit: number) {
+    return [...this.core.invoices.values()]
+      .filter((i) => i.tenantId === t && i.issuedAt >= from && i.issuedAt < to)
+      .sort((a, b) => a.issuedAt.getTime() - b.issuedAt.getTime()).slice(0, limit)
+      .map((i) => ({
+        number: i.number, uuid: i.uuid, issuedAt: i.issuedAt, profile: i.profile, kind: i.kind, status: i.status, customerName: i.customerName,
+        billingReference: i.billingReference, totalExclVat: i.totalExclVat, totalVat: i.totalVat, totalInclVat: i.totalInclVat, amountPaid: i.amountPaid, xml: i.xml,
+      }));
   }
 
   async createStoreConnection(t: string, c: { platform: "salla" | "zid"; name: string; externalStoreId: string | null; secretEnc: string }) {

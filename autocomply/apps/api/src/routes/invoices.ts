@@ -2,6 +2,16 @@ import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 import { fromSar, isValidVatNumber } from "@autocomply/compliance-core";
 import type { AppContext } from "../app.js";
+import { buildZip, csvCell } from "../services/zip.js";
+
+/** Most invoices one export may hold; ask for a shorter period beyond it. / الحد الأعلى للتصدير. */
+export const EXPORT_LIMIT = 2000;
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).transform((v, c) => {
+  const d = new Date(`${v}T00:00:00+03:00`); // Riyadh calendar days / أيام بتوقيت الرياض
+  if (Number.isNaN(d.getTime())) { c.addIssue({ code: "custom", message: "Invalid date" }); return z.NEVER; }
+  return d;
+});
+const sarText = (h: number) => (h / 100).toFixed(2);
 
 const sar = z.union([z.string(), z.number()]).transform((v, c) => {
   try {
@@ -56,6 +66,36 @@ export const invoiceRoutes = (ctx: AppContext): FastifyPluginAsync => async (app
     const q = z.object({ limit: z.coerce.number().int().min(1).max(100).default(25), offset: z.coerce.number().int().min(0).default(0) }).parse(req.query);
     return { items: await ctx.store.listInvoices(req.auth!.tenantId, q.limit, q.offset) };
   });
+
+  /**
+   * Export invoices of a period as ZIP: every signed XML plus invoices.csv. For the tax authority,
+   * an auditor, or moving to another provider. / تصدير فواتير فترة: ملفات XML الموقعة وملخص CSV.
+   */
+  app.get("/export", { preHandler: ctx.requires("invoice:read"), config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (req, reply) => {
+    const q = z.object({ from: day, to: day }).parse(req.query);
+    const { from: fromDay, to: toDay } = req.query as { from: string; to: string }; // validated above
+    const to = new Date(q.to.getTime() + 86_400_000); // inclusive end day
+    if (q.from >= to || to.getTime() - q.from.getTime() > 367 * 86_400_000) return reply.status(400).send({ error: "EXPORT_RANGE", message: "Choose up to one year" });
+    const a = req.auth!;
+    const rows = await ctx.modules.listInvoicesForExport(a.tenantId, q.from, to, EXPORT_LIMIT + 1);
+    if (rows.length > EXPORT_LIMIT) return reply.status(413).send({ error: "EXPORT_TOO_LARGE", limit: EXPORT_LIMIT });
+    const head = ["number", "uuid", "issued_at", "profile", "kind", "status", "customer", "billing_reference", "total_excl_vat_sar", "vat_sar", "total_incl_vat_sar", "paid_sar"];
+    const csv = [head.map(csvCell).join(","), ...rows.map((r) => [
+      r.number, r.uuid, r.issuedAt.toISOString(), r.profile, r.kind, r.status, r.customerName, r.billingReference,
+      sarText(r.totalExclVat), sarText(r.totalVat), sarText(r.totalInclVat), sarText(r.amountPaid),
+    ].map(csvCell).join(","))].join("\r\n");
+    const safe = (n: string) => n.replace(/[^A-Za-z0-9._-]/g, "_");
+    const zip = buildZip([
+      { name: "invoices.csv", data: `\uFEFF${csv}\r\n` }, // BOM: Excel reads Arabic correctly
+      ...rows.map((r) => ({ name: `xml/${safe(r.number)}_${r.uuid}.xml`, data: r.xml, modified: r.issuedAt })),
+    ]);
+    await ctx.store.appendAudit(a.tenantId, { actorUserId: a.userId, action: "invoice.export", entity: "invoice", entityId: null, ip: req.ip, metadata: { from: fromDay, to: toDay, count: rows.length } });
+    const name = `invoices_${fromDay}_${toDay}.zip`;
+    return reply.type("application/zip").header("Content-Disposition", `attachment; filename="${name}"`).send(zip);
+  });
+
+  /** How many final invoices are in the write-once archive. / حالة الأرشفة. */
+  app.get("/archive-status", { preHandler: ctx.requires("invoice:read") }, async (req) => ctx.modules.archiveBacklog(req.auth!.tenantId));
 
   app.get("/:id", { preHandler: ctx.requires("invoice:read") }, async (req, reply) => {
     const { id } = z.object({ id: z.uuid() }).parse(req.params);

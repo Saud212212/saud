@@ -24,6 +24,8 @@ export const OK_AR: Record<string, string> = {
 };
 
 export const ERROR_AR: Record<string, string> = {
+  EXPORT_RANGE: "اختر فترة لا تزيد على سنة، وتاريخ البداية قبل النهاية.",
+  EXPORT_TOO_LARGE: "الفترة تضم أكثر من 2000 فاتورة؛ اختر فترة أقصر.",
   SECRET_REQUIRED: "أدخل مفتاح توقيع الويب هوك من لوحة شركاء سلة.",
   VALIDATION: "يرجى مراجعة الحقول المدخلة.",
   ENTITLEMENT_FEATURE: "هذه الميزة غير متاحة في خطتك الحالية.",

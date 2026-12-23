@@ -50,6 +50,34 @@ export class PrismaModulesStore implements ModulesStore {
   constructor(private readonly system: PrismaClient, private readonly app: PrismaClient) {}
   private t<T>(tenantId: string, fn: (tx: TenantTx) => Promise<T>) { return withTenant(this.app, tenantId, fn); }
 
+  async listUnarchivedInvoices(limit: number) {
+    return this.system.invoice.findMany({
+      where: { archivedAt: null, status: { in: ["CLEARED", "REPORTED"] } }, orderBy: { issuedAt: "asc" }, take: limit,
+      select: { id: true, tenantId: true, number: true, uuid: true, issuedAt: true, xml: true },
+    });
+  }
+  async markInvoiceArchived(id: string, key: string, at: Date) {
+    await this.system.invoice.update({ where: { id }, data: { archivedAt: at, archiveKey: key } });
+  }
+  async archiveBacklog(tenantId: string) {
+    const final = { tenantId, status: { in: ["CLEARED", "REPORTED"] as ("CLEARED" | "REPORTED")[] } };
+    const [archived, pending] = await this.t(tenantId, (tx) => Promise.all([
+      tx.invoice.count({ where: { ...final, archivedAt: { not: null } } }),
+      tx.invoice.count({ where: { ...final, archivedAt: null } }),
+    ]));
+    return { archived, pending };
+  }
+  async listInvoicesForExport(tenantId: string, from: Date, to: Date, limit: number) {
+    const rows = await this.t(tenantId, (tx) => tx.invoice.findMany({
+      where: { tenantId, issuedAt: { gte: from, lt: to } }, orderBy: { issuedAt: "asc" }, take: limit,
+      include: { customer: { select: { registrationName: true } } },
+    }));
+    return rows.map((i) => ({
+      number: i.number, uuid: i.uuid, issuedAt: i.issuedAt, profile: i.profile, kind: i.kind, status: i.status, customerName: i.customer?.registrationName ?? null,
+      billingReference: i.billingReference, totalExclVat: Number(i.totalExclVat), totalVat: Number(i.totalVat), totalInclVat: Number(i.totalInclVat), amountPaid: Number(i.amountPaid), xml: i.xml,
+    }));
+  }
+
   async createStoreConnection(tenantId: string, c: { platform: "salla" | "zid"; name: string; externalStoreId: string | null; secretEnc: string }) {
     return this.t(tenantId, async (tx) => toConn(await tx.storeConnection.create({ data: { tenantId, ...c } })));
   }

@@ -3,7 +3,13 @@ import { describe, expect, it } from "vitest";
 import { createCipheriv, createHmac, randomBytes } from "node:crypto";
 import { totpCode } from "@autocomply/auth";
 import { tapHashInput } from "@autocomply/payments";
+import { mkdtemp, readFile, readdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { sallaOrder, zidOrder } from "./store-fixtures.js";
+import { readZip } from "./zip-read.js";
+import { DirectoryArchive } from "../src/services/archive.js";
+import { jobHandlers } from "../src/jobs.js";
 import { readQr, sha256Base64, stripForHash } from "@autocomply/zatca";
 import type { ModulesStore } from "../src/store/modules-types.js";
 import type { Store } from "../src/store/types.js";
@@ -235,6 +241,51 @@ export function apiSuite(name: string, makeStores: () => { store: Store; modules
       expect(hp.json()).toEqual({ ok: true });
       expect((await app.inject({ method: "GET", url: `/v1/invoices/${inv.id}`, headers: auth(s.accessToken) })).json().amountPaid).toBe(11500);
       expect((await app.inject({ method: "POST", url: "/v1/webhooks/payments/paypal", headers: { "content-type": "application/json" }, payload: "{}" })).statusCode).toBe(404);
+    });
+
+    it("exports a period as ZIP and archives final invoices write-once", async () => {
+      const { app, store, modules } = await setup();
+      const s = await signup(app);
+      await onboardTestEgs(store, s.tenantId);
+      const issued: { id: string; number: string; uuid: string; status: string }[] = [];
+      for (const name of ["=HYPERLINK(1)", "قهوة"]) {
+        const r = await app.inject({ method: "POST", url: "/v1/invoices", headers: auth(s.accessToken), payload: { ...simplified, buyer: { registrationName: name } } });
+        expect(r.statusCode).toBe(201);
+        issued.push(r.json());
+      }
+      const today = new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10); // Riyadh day
+      const ex = await app.inject({ method: "GET", url: `/v1/invoices/export?from=${today}&to=${today}`, headers: auth(s.accessToken) });
+      expect(ex.statusCode).toBe(200);
+      expect(ex.headers["content-type"]).toBe("application/zip");
+      const files = readZip(ex.rawPayload);
+      expect(files.size).toBe(3);
+      const csv = files.get("invoices.csv")!.toString("utf8");
+      expect(csv.split("\r\n")).toHaveLength(4); // header, two rows, trailing newline
+      expect(csv).toContain(`"'=HYPERLINK(1)"`); // formula neutralised
+      const xmlName = `xml/${issued[0]!.number.replace(/[^A-Za-z0-9._-]/g, "_")}_${issued[0]!.uuid}.xml`;
+      expect(files.get(xmlName)!.toString("utf8")).toBe(
+        (await app.inject({ method: "GET", url: `/v1/invoices/${issued[0]!.id}/xml`, headers: auth(s.accessToken) })).body,
+      );
+      expect((await app.inject({ method: "GET", url: "/v1/invoices/export?from=2020-01-01&to=2026-12-31", headers: auth(s.accessToken) })).statusCode).toBe(400);
+      expect((await app.inject({ method: "GET", url: "/v1/invoices/export?from=x&to=y", headers: auth(s.accessToken) })).statusCode).toBe(400);
+
+      // Archive job: copies each final invoice once, never overwrites. / الأرشفة مرة واحدة.
+      const final = issued.filter((i) => i.status === "REPORTED" || i.status === "CLEARED").length;
+      expect(final).toBe(2);
+      const dir = await mkdtemp(join(tmpdir(), "ac-archive-"));
+      const h = jobHandlers({ retry: undefined as never, insights: undefined as never, notifier: undefined as never, modules, archive: new DirectoryArchive(dir) });
+      const before = (await app.inject({ method: "GET", url: "/v1/invoices/archive-status", headers: auth(s.accessToken) })).json();
+      expect(before).toEqual({ archived: 0, pending: 2 });
+      const r1 = await h.invoiceArchive();
+      expect(r1.archived).toBeGreaterThanOrEqual(2);
+      expect((await h.invoiceArchive()).archived).toBe(0);
+      expect((await app.inject({ method: "GET", url: "/v1/invoices/archive-status", headers: auth(s.accessToken) })).json()).toEqual({ archived: 2, pending: 0 });
+      const tenantDir = join(dir, "invoices", s.tenantId);
+      const year = (await readdir(tenantDir))[0]!;
+      const month = (await readdir(join(tenantDir, year)))[0]!;
+      const archivedFiles = await readdir(join(tenantDir, year, month));
+      expect(archivedFiles).toHaveLength(2);
+      expect(await readFile(join(tenantDir, year, month, archivedFiles.find((f) => f.endsWith(`${issued[1]!.uuid}.xml`))!), "utf8")).toContain("<Invoice");
     });
 
     it("serves the OpenAPI document without authentication", async () => {

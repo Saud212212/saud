@@ -1,5 +1,5 @@
 import { createPrismaClient } from "@autocomply/db";
-import { loadConfig } from "./config.js";
+import { invoiceArchive, loadConfig } from "./config.js";
 import { scheduleJobs, startWorker } from "./jobs.js";
 import { InsightsService } from "./services/insights.js";
 import { WebhookNotifier } from "./services/notifier.js";
@@ -17,12 +17,15 @@ const modules = new PrismaModulesStore(system, appDb);
 const redis = new URL(config.REDIS_URL);
 const connection = { host: redis.hostname, port: Number(redis.port || 6379), ...(redis.password ? { password: decodeURIComponent(redis.password) } : {}), ...(redis.protocol === "rediss:" ? { tls: {} } : {}) };
 
+const archive = invoiceArchive(config);
+
 await scheduleJobs(connection);
 const worker = startWorker(connection, {
   retry: new ReportingRetryService(modules, config.ZATCA_OFFLINE ? new OfflineZatcaSubmitter() : new LiveZatcaSubmitter(), config.SECRETS_KEY),
   insights: new InsightsService(store, modules),
   modules,
   notifier: new WebhookNotifier(),
+  ...(archive ? { archive } : {}),
   log: (msg, data) => console.log(JSON.stringify({ msg, data, at: new Date().toISOString() })),
 });
 console.log(JSON.stringify({ msg: "worker started", queue: "autocomply-jobs" }));

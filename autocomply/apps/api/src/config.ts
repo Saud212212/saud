@@ -1,3 +1,4 @@
+import { DirectoryArchive, S3Archive, type InvoiceArchive } from "./services/archive.js";
 import { HyperPayProvider, MoyasarProvider, TapProvider, type PaymentProvider } from "@autocomply/payments";
 import { z } from "zod";
 
@@ -33,6 +34,10 @@ const schema = z.object({
   LLM_API_KEY: z.string().min(1).optional(),
   LLM_BASE_URL: z.string().url().default("https://api.openai.com/v1"),
   LLM_MODEL: z.string().min(1).default("gpt-4o"),
+  /** Invoice archive: S3 bucket with Object Lock (production) or a local directory. / أرشيف الفواتير. */
+  ARCHIVE_BUCKET: z.string().min(3).optional(),
+  ARCHIVE_REGION: z.string().min(3).optional(),
+  ARCHIVE_DIR: z.string().min(1).optional(),
   /** Redis for the background worker (ZATCA retries, daily alerts). */
   REDIS_URL: z.string().url().default("redis://localhost:6379"),
   /** Local Tesseract binary for purchase-invoice OCR; empty disables OCR. */
@@ -42,7 +47,10 @@ const schema = z.object({
 }).refine((c) => !(c.NODE_ENV === "production" && c.ZATCA_OFFLINE), { message: "ZATCA_OFFLINE is not allowed in production", path: ["ZATCA_OFFLINE"] })
   .refine((c) => c.PAYMENT_PROVIDER !== "moyasar" || (c.MOYASAR_SECRET_KEY && c.MOYASAR_WEBHOOK_SECRET), { message: "Moyasar keys missing", path: ["MOYASAR_SECRET_KEY"] })
   .refine((c) => c.PAYMENT_PROVIDER !== "tap" || c.TAP_SECRET_KEY, { message: "Tap key missing", path: ["TAP_SECRET_KEY"] })
-  .refine((c) => c.PAYMENT_PROVIDER !== "hyperpay" || (c.HYPERPAY_ACCESS_TOKEN && c.HYPERPAY_ENTITY_ID && c.HYPERPAY_WEBHOOK_KEY), { message: "HyperPay settings missing", path: ["HYPERPAY_ACCESS_TOKEN"] });
+  .refine((c) => c.PAYMENT_PROVIDER !== "hyperpay" || (c.HYPERPAY_ACCESS_TOKEN && c.HYPERPAY_ENTITY_ID && c.HYPERPAY_WEBHOOK_KEY), { message: "HyperPay settings missing", path: ["HYPERPAY_ACCESS_TOKEN"] })
+  .refine((c) => !c.ARCHIVE_BUCKET || c.ARCHIVE_REGION, { message: "ARCHIVE_REGION is required with ARCHIVE_BUCKET", path: ["ARCHIVE_REGION"] })
+  // Production must keep a write-once copy. / الإنتاج يتطلب أرشيفاً غير قابل للتعديل.
+  .refine((c) => c.NODE_ENV !== "production" || c.ARCHIVE_BUCKET || c.ARCHIVE_DIR, { message: "Set ARCHIVE_BUCKET (or ARCHIVE_DIR on-premise) in production", path: ["ARCHIVE_BUCKET"] });
 
 /**
  * Every gateway whose keys are set; the first is the one used for new checkouts.
@@ -62,6 +70,13 @@ export function paymentProviders(c: Config): PaymentProvider[] {
 }
 
 export type Config = z.infer<typeof schema>;
+
+/** The configured archive, if any. / الأرشيف المضبوط. */
+export function invoiceArchive(c: Config): InvoiceArchive | undefined {
+  if (c.ARCHIVE_BUCKET && c.ARCHIVE_REGION) return new S3Archive(c.ARCHIVE_BUCKET, c.ARCHIVE_REGION);
+  if (c.ARCHIVE_DIR) return new DirectoryArchive(c.ARCHIVE_DIR);
+  return undefined;
+}
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const parsed = schema.safeParse(env);
