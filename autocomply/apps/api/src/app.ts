@@ -16,6 +16,7 @@ import { toolRoutes } from "./routes/tools.js";
 import { aiRoutes } from "./routes/ai.js";
 import { API_KEY_PREFIX, apiKeyRoutes, hashApiKey } from "./routes/api-keys.js";
 import { storeRoutes } from "./routes/stores.js";
+import { buildOpenApi } from "./openapi.js";
 import { bankingRoutes } from "./routes/banking.js";
 import { complianceRoutes } from "./routes/compliance.js";
 import { hrRoutes } from "./routes/hr.js";
@@ -168,6 +169,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   };
 
   app.get("/health", async () => ({ ok: true }));
+  /** Public OpenAPI description of the integration API. / وصف واجهة الربط. */
+  app.get("/v1/openapi.json", async () => buildOpenApi(deps.publicApiUrl ?? "http://localhost:4000"));
   await app.register(authRoutes(ctx), { prefix: "/v1/auth" });
   await app.register(invoiceRoutes(ctx), { prefix: "/v1/invoices" });
   await app.register(billingRoutes(ctx), { prefix: "/v1" });

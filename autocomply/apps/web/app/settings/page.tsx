@@ -19,7 +19,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
     tryApi<{ items: { id: string; name: string; prefix: string; lastUsedAt: string | null; revokedAt: string | null; createdAt: string }[] }>("/v1/api-keys", "/settings"),
   ]);
   return (
-    <Shell active="/settings" title="الإعدادات" actions={<span className="flex gap-2"><a href="/settings/integrations" className="rounded-lg border border-slate-300 px-4 py-2 text-sm text-slate-700 hover:bg-slate-100">ربط سلة وزد</a><a href="/settings/security" className="rounded-lg border border-slate-300 px-4 py-2 text-sm text-slate-700 hover:bg-slate-100">أمان الحساب والتحقق الثنائي</a></span>}>
+    <Shell active="/settings" title="الإعدادات" actions={<span className="flex gap-2"><a href="/settings/developers" className="rounded-lg border border-slate-300 px-4 py-2 text-sm text-slate-700 hover:bg-slate-100">توثيق الـ API</a><a href="/settings/integrations" className="rounded-lg border border-slate-300 px-4 py-2 text-sm text-slate-700 hover:bg-slate-100">ربط سلة وزد</a><a href="/settings/security" className="rounded-lg border border-slate-300 px-4 py-2 text-sm text-slate-700 hover:bg-slate-100">أمان الحساب والتحقق الثنائي</a></span>}>
       <Flash {...msg(sp)} />
       <div className="grid gap-6 lg:grid-cols-2">
         <Card title="الربط مع منصة فاتورة (ZATCA)">

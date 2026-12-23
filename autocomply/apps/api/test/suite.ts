@@ -237,6 +237,13 @@ export function apiSuite(name: string, makeStores: () => { store: Store; modules
       expect((await app.inject({ method: "POST", url: "/v1/webhooks/payments/paypal", headers: { "content-type": "application/json" }, payload: "{}" })).statusCode).toBe(404);
     });
 
+    it("serves the OpenAPI document without authentication", async () => {
+      const { app } = await setup();
+      const r = await app.inject({ method: "GET", url: "/v1/openapi.json" });
+      expect(r.statusCode).toBe(200);
+      expect(r.json()).toMatchObject({ openapi: "3.1.0", paths: { "/v1/invoices": { post: { operationId: "issueInvoice" } } } });
+    });
+
     it("turns signed Salla and Zid orders into invoices exactly once", async () => {
       const { app, store } = await setup();
       const s = await signup(app);
