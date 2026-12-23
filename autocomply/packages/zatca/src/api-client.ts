@@ -49,7 +49,7 @@ export class ZatcaApiError extends Error {
   }
 }
 
-type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body: string }) => Promise<{
+type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body: string; signal?: AbortSignal }) => Promise<{
   status: number;
   json(): Promise<unknown>;
 }>;
@@ -63,9 +63,12 @@ interface RawValidation {
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
 
+/** Per-request timeout, so a hung gateway call cannot stall issuance or the retry worker. / مهلة الطلب. */
+export const ZATCA_TIMEOUT_MS = 30_000;
+
 export class ZatcaClient {
   private readonly baseUrl: string;
-  constructor(env: ZatcaEnvironment, private readonly fetchImpl: FetchLike = fetch as unknown as FetchLike) {
+  constructor(env: ZatcaEnvironment, private readonly fetchImpl: FetchLike = fetch as unknown as FetchLike, private readonly timeoutMs = ZATCA_TIMEOUT_MS) {
     this.baseUrl = ZATCA_BASE_URLS[env];
   }
 
@@ -74,6 +77,7 @@ export class ZatcaClient {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json", "Accept-Version": "V2", "Accept-Language": "en", ...headers },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(this.timeoutMs),
     });
     const data = await res.json().catch(() => null);
     return { status: res.status, data };

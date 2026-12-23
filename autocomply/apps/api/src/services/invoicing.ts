@@ -56,6 +56,12 @@ export class InvoicingService {
     if (!egs?.certificate || !egs.privateKeyEnc || !egs.csidSecretEnc) {
       throw new DomainError("EGS_NOT_ONBOARDED", 409, "E-invoicing unit is not onboarded with ZATCA yet");
     }
+    // A compliance CSID only reaches ZATCA's compliance-check endpoint: nothing is reported or
+    // cleared. Acceptable for sandbox/simulation testing, never for real production invoices.
+    // شهادة الامتثال لا تُبلغ الهيئة فعلياً: لا إصدار فواتير إنتاج قبل تفعيل شهادة الإنتاج.
+    if (egs.status === "COMPLIANCE" && egs.environment === "production") {
+      throw new DomainError("EGS_NOT_ACTIVE", 409, "Activate the production CSID before issuing invoices");
+    }
     const privateKeyPem = decryptSecret(egs.privateKeyEnc, this.secretsKey);
     const lines = cmd.lines.map((l) => ({
       name: l.name, quantity: l.quantity, unitPrice: l.unitPrice as Halalas, category: l.category,

@@ -38,9 +38,9 @@ export async function makeApp(store: Store, clock?: () => Date, modules?: Module
 }
 
 /** Put the tenant's EGS into COMPLIANCE state with the test certificate. / تهيئة وحدة الفوترة للاختبار. */
-export async function onboardTestEgs(store: Store, tenantId: string) {
+export async function onboardTestEgs(store: Store, tenantId: string, environment: "sandbox" | "production" = "sandbox") {
   await store.upsertEgs(tenantId, {
-    name: "Main", environment: "sandbox", status: "COMPLIANCE", certificate: TEST_CERTIFICATE_PEM,
+    name: "Main", environment, status: "COMPLIANCE", certificate: TEST_CERTIFICATE_PEM,
     privateKeyEnc: encryptSecret(TEST_PRIVATE_KEY_PEM, SECRETS_KEY), csidSecretEnc: encryptSecret("csid-secret", SECRETS_KEY),
   });
 }

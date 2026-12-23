@@ -62,6 +62,16 @@ export function apiSuite(name: string, makeStores: () => { store: Store; modules
       expect(me.json()).toMatchObject({ role: "OWNER", subscription: { planId: "BASIC", status: "TRIALING" } });
     });
 
+    it("refuses real invoices on a production unit that only has a compliance CSID", async () => {
+      const { app, store, submitter } = await setup();
+      const s = await signup(app);
+      await onboardTestEgs(store, s.tenantId, "production");
+      const res = await app.inject({ method: "POST", url: "/v1/invoices", headers: auth(s.accessToken), payload: simplified });
+      expect(res.statusCode).toBe(409);
+      expect(res.json().error).toBe("EGS_NOT_ACTIVE");
+      expect(submitter.calls).toHaveLength(0);
+    });
+
     it("refuses to issue before ZATCA onboarding", async () => {
       const { app } = await setup();
       const s = await signup(app);
@@ -138,7 +148,7 @@ export function apiSuite(name: string, makeStores: () => { store: Store; modules
       const inv = (await app.inject({ method: "POST", url: "/v1/invoices", headers: auth(s.accessToken), payload: simplified })).json();
       const link = await app.inject({ method: "POST", url: `/v1/invoices/${inv.id}/payment-link`, headers: auth(s.accessToken) });
       expect(link.json()).toEqual({ url: "https://checkout.moyasar.test/1", amount: 11500 });
-      const hook = (secret: string, id = "pay_1") => JSON.stringify({ secret_token: secret, data: { id, amount: 11500, status: "paid", metadata: { reference: `inv:${s.tenantId}:${inv.id}` } } });
+      const hook = (secret: string, id = `pay_${inv.id}`) => JSON.stringify({ secret_token: secret, data: { id, amount: 11500, status: "paid", metadata: { reference: `inv:${s.tenantId}:${inv.id}` } } });
       const post = (payload: string) => app.inject({ method: "POST", url: "/v1/webhooks/payments", headers: { "content-type": "application/json" }, payload });
       expect((await post(hook("wrong-secret-0000000"))).statusCode).toBe(401);
       expect((await post(hook(WEBHOOK_SECRET))).json()).toEqual({ ok: true });
@@ -155,8 +165,8 @@ export function apiSuite(name: string, makeStores: () => { store: Store; modules
         method: "POST", url: "/v1/webhooks/payments", headers: { "content-type": "application/json" },
         payload: JSON.stringify({ secret_token: WEBHOOK_SECRET, data: { id, amount, status: "paid", metadata: { reference: `sub:${s.tenantId}:PROFESSIONAL` } } }),
       });
-      expect((await post(100, "p_low")).json()).toMatchObject({ ignored: true, reason: "amount_mismatch" });
-      expect((await post(114885, "p_ok")).json()).toEqual({ ok: true });
+      expect((await post(100, `p_low_${s.tenantId}`)).json()).toMatchObject({ ignored: true, reason: "amount_mismatch" });
+      expect((await post(114885, `p_ok_${s.tenantId}`)).json()).toEqual({ ok: true });
       const me = (await app.inject({ method: "GET", url: "/v1/auth/me", headers: auth(s.accessToken) })).json();
       expect(me.subscription).toMatchObject({ planId: "PROFESSIONAL", status: "ACTIVE" });
     });

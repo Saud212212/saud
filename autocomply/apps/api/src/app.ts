@@ -6,7 +6,7 @@ import { ZodError } from "zod";
 import { can, checkEntitlement, verifyAccessToken, InvalidTokenError, type AccessClaims, type Feature, type Permission } from "@autocomply/auth";
 import type { ChatModel, OcrEngine } from "@autocomply/ai";
 import type { PaymentProvider } from "@autocomply/payments";
-import { InvoiceValidationError } from "@autocomply/zatca";
+import { InvoiceValidationError, ZatcaApiError } from "@autocomply/zatca";
 import { authRoutes } from "./routes/auth.js";
 import { billingRoutes } from "./routes/billing.js";
 import { dashboardRoutes } from "./routes/dashboard.js";
@@ -125,6 +125,11 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   app.setErrorHandler((err, req, reply) => {
     if (err instanceof ZodError) return reply.status(400).send({ error: "VALIDATION", issues: err.issues.map((i) => ({ path: i.path.join("."), message: i.message })) });
     if (err instanceof InvoiceValidationError) return reply.status(422).send({ error: "INVOICE_INVALID", issues: err.issues });
+    // Upstream Fatoora failure (bad/expired OTP, gateway down): logged, not echoed. / خطأ من منصة فاتورة.
+    if (err instanceof ZatcaApiError) {
+      req.log.warn({ zatcaStatus: err.httpStatus, body: err.body }, "zatca api error");
+      return reply.status(502).send({ error: "ZATCA_API_ERROR", zatcaStatus: err.httpStatus });
+    }
     if (err instanceof DomainError) return reply.status(err.httpStatus).send({ error: err.code, message: err.message, ...(err.details ? { details: err.details } : {}) });
     if (err instanceof StatementParseError) return reply.status(422).send({ error: "STATEMENT_INVALID", message: err.message });
     const status = typeof (err as { statusCode?: unknown }).statusCode === "number" ? (err as { statusCode: number }).statusCode : 500;

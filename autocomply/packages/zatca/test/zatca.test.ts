@@ -179,3 +179,13 @@ describe("ZatcaClient", () => {
     await expect(client.clear(csid, { invoiceHash: "h", uuid: "u", xml: "x" })).rejects.toThrow(/500/);
   });
 });
+
+describe("ZatcaClient timeout", () => {
+  it("aborts a hung gateway call", async () => {
+    const hung = (_u: string, init: { signal?: AbortSignal }) =>
+      new Promise<never>((_, reject) => init.signal?.addEventListener("abort", () => reject(init.signal?.reason)));
+    const client = new ZatcaClient("sandbox", hung, 20);
+    await expect(client.report({ requestId: "1", binarySecurityToken: "x", secret: "y" }, { invoiceHash: "h", uuid: "u", xml: "<x/>" }))
+      .rejects.toThrow(/timeout|aborted/i);
+  });
+});
