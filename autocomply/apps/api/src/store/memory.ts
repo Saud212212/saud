@@ -23,6 +23,7 @@ export interface StoredInvoice extends InvoiceRecord {
 export class MemoryStore implements Store {
   tenants = new Map<string, TenantRecord>();
   users = new Map<string, UserRecord>();
+  private mfaState = new Map<string, { secretEnc: string | null; enabledAt: Date | null; lastStep: number | null; hashes: string[] }>();
   memberships: { tenantId: string; userId: string; role: Role }[] = [];
   sessions = new Map<string, SessionRecord>();
   subscriptions = new Map<string, SubscriptionRecord>();
@@ -50,6 +51,36 @@ export class MemoryStore implements Store {
   }
   async findUserByEmail(email: string) { return [...this.users.values()].find((u) => u.email === email) ?? null; }
   async getUser(id: string) { return this.users.get(id) ?? null; }
+  private mfaOf(userId: string): { secretEnc: string | null; enabledAt: Date | null; lastStep: number | null; hashes: string[] } {
+    const u = this.users.get(userId);
+    if (!u) throw new Error("NOT_FOUND");
+    const state = this.mfaState.get(userId) ?? { secretEnc: null, enabledAt: null, lastStep: null, hashes: [] };
+    this.mfaState.set(userId, state);
+    return state;
+  }
+  private syncMfa(userId: string) {
+    const u = this.users.get(userId)!;
+    const m = this.mfaOf(userId);
+    u.mfa = { secretEnc: m.secretEnc, enabledAt: m.enabledAt, lastStep: m.lastStep, recoveryCodesLeft: m.hashes.length };
+  }
+  async setTotpSecret(userId: string, secretEnc: string | null) { const m = this.mfaOf(userId); m.secretEnc = secretEnc; m.enabledAt = null; m.lastStep = null; m.hashes = []; this.syncMfa(userId); }
+  async enableTotp(userId: string, hashes: string[], at: Date) { const m = this.mfaOf(userId); m.enabledAt = at; m.hashes = [...hashes]; this.syncMfa(userId); }
+  async disableTotp(userId: string) { const m = this.mfaOf(userId); m.secretEnc = null; m.enabledAt = null; m.lastStep = null; m.hashes = []; this.syncMfa(userId); }
+  async claimTotpStep(userId: string, step: number) {
+    const m = this.mfaOf(userId);
+    if (m.lastStep !== null && step <= m.lastStep) return false;
+    m.lastStep = step;
+    this.syncMfa(userId);
+    return true;
+  }
+  async consumeRecoveryCode(userId: string, hash: string) {
+    const m = this.mfaOf(userId);
+    const i = m.hashes.indexOf(hash);
+    if (i < 0) return false;
+    m.hashes.splice(i, 1);
+    this.syncMfa(userId);
+    return true;
+  }
   async listMemberships(userId: string) {
     return this.memberships.filter((m) => m.userId === userId).map((m) => ({ tenantId: m.tenantId, role: m.role, tenantName: this.tenants.get(m.tenantId)?.legalNameAr ?? "" }));
   }

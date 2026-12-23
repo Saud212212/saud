@@ -53,3 +53,28 @@ export async function verifyAccessToken(token: string, secret: string): Promise<
     throw new InvalidTokenError("verification failed");
   }
 }
+
+const MFA_AUDIENCE = "autocomply-mfa";
+
+/**
+ * Short-lived (5 min) token proving the password step passed; only accepted by the MFA verify
+ * endpoint (separate audience, so it can never be used as an access token).
+ * رمز مؤقت يثبت اجتياز كلمة المرور، صالح فقط لخطوة التحقق الثنائي.
+ */
+export async function issueMfaToken(userId: string, tenantId: string, secret: string, ttlSeconds = 300): Promise<string> {
+  return new SignJWT({ tid: tenantId })
+    .setProtectedHeader({ alg: "HS256", typ: "JWT" })
+    .setSubject(userId).setIssuer(ISSUER).setAudience(MFA_AUDIENCE).setIssuedAt().setExpirationTime(`${ttlSeconds}s`)
+    .sign(keyFrom(secret));
+}
+
+export async function verifyMfaToken(token: string, secret: string): Promise<{ userId: string; tenantId: string }> {
+  try {
+    const { payload } = await jwtVerify(token, keyFrom(secret), { issuer: ISSUER, audience: MFA_AUDIENCE, algorithms: ["HS256"] });
+    if (typeof payload.sub !== "string" || typeof payload.tid !== "string") throw new InvalidTokenError("missing claims");
+    return { userId: payload.sub, tenantId: payload.tid };
+  } catch (e) {
+    if (e instanceof InvalidTokenError) throw e;
+    throw new InvalidTokenError(e instanceof errors.JWTExpired ? "expired" : "verification failed");
+  }
+}

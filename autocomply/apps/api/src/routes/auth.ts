@@ -1,9 +1,12 @@
 import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
-import { checkPasswordPolicy, hashPassword, issueAccessToken, PLAN_IDS, verifyPassword, type Role } from "@autocomply/auth";
+import {
+  checkPasswordPolicy, generateRecoveryCodes, generateTotpSecret, hashPassword, hashRecoveryCode, InvalidTokenError, issueAccessToken,
+  issueMfaToken, otpauthUri, PLAN_IDS, verifyMfaToken, verifyPassword, verifyTotp, type Role,
+} from "@autocomply/auth";
 import { isValidVatNumber } from "@autocomply/compliance-core";
 import { INITIAL_PIH } from "@autocomply/zatca";
-import { hashToken, newRefreshToken } from "../crypto.js";
+import { decryptSecret, encryptSecret, hashToken, newRefreshToken } from "../crypto.js";
 import type { AppContext } from "../app.js";
 
 const REFRESH_TTL_MS = 30 * 86_400_000;
@@ -75,8 +78,111 @@ export const authRoutes = (ctx: AppContext): FastifyPluginAsync => async (app) =
     const memberships = await ctx.store.listMemberships(user.id);
     const m = body.tenantId ? memberships.find((x) => x.tenantId === body.tenantId) : memberships[0];
     if (!m) return reply.status(403).send({ error: "NO_TENANT_ACCESS" });
+    if (user.mfa?.enabledAt) {
+      // Password ok, second factor still required: no session yet. / مطلوب الرمز الثنائي.
+      return { mfaRequired: true, mfaToken: await issueMfaToken(user.id, m.tenantId, ctx.jwtSecret) };
+    }
     await ctx.store.appendAudit(m.tenantId, { actorUserId: user.id, action: "auth.login", entity: "user", entityId: user.id, ip: req.ip });
     return { ...(await issue(user.id, m.tenantId, m.role, req.headers["user-agent"] ?? null, req.ip)), tenants: memberships };
+  });
+
+  /**
+   * Second login step: a TOTP code or a one-time recovery code.
+   * الخطوة الثانية للدخول: رمز تطبيق المصادقة أو رمز استرداد لمرة واحدة.
+   */
+  app.post("/mfa/verify", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (req, reply) => {
+    const body = z.object({
+      mfaToken: z.string().min(20).max(2000),
+      code: z.string().regex(/^\d{6}$/).optional(),
+      recoveryCode: z.string().min(8).max(20).optional(),
+    }).refine((b) => Boolean(b.code) !== Boolean(b.recoveryCode), "Provide exactly one of code or recoveryCode").parse(req.body);
+    let claims: { userId: string; tenantId: string };
+    try {
+      claims = await verifyMfaToken(body.mfaToken, ctx.jwtSecret);
+    } catch (e) {
+      if (e instanceof InvalidTokenError) return reply.status(401).send({ error: "MFA_TOKEN_INVALID" });
+      throw e;
+    }
+    const user = await ctx.store.getUser(claims.userId);
+    const role = await ctx.store.getMembershipRole(claims.tenantId, claims.userId);
+    if (!user?.mfa?.enabledAt || !user.mfa.secretEnc || !role) return reply.status(401).send({ error: "MFA_TOKEN_INVALID" });
+    const ok = body.code
+      ? await checkTotp(user.id, user.mfa.secretEnc, user.mfa.lastStep, body.code)
+      : await ctx.store.consumeRecoveryCode(user.id, hashRecoveryCode(body.recoveryCode ?? ""));
+    if (!ok) {
+      await ctx.store.appendAudit(claims.tenantId, { actorUserId: user.id, action: "auth.mfa_failed", entity: "user", entityId: user.id, ip: req.ip });
+      return reply.status(401).send({ error: "MFA_CODE_INVALID" });
+    }
+    await ctx.store.appendAudit(claims.tenantId, {
+      actorUserId: user.id, action: body.code ? "auth.login" : "auth.login_recovery_code", entity: "user", entityId: user.id, ip: req.ip,
+      metadata: { mfa: true },
+    });
+    return issue(user.id, claims.tenantId, role, req.headers["user-agent"] ?? null, req.ip);
+  });
+
+  const checkTotp = async (userId: string, secretEnc: string, lastStep: number | null, code: string) => {
+    const step = verifyTotp(decryptSecret(secretEnc, ctx.secretsKey), code, ctx.now(), lastStep);
+    return step !== null && (await ctx.store.claimTotpStep(userId, step));
+  };
+  const authed = ctx.requires("invoice:read"); // any member may manage their own second factor
+
+  app.get("/mfa", { preHandler: authed }, async (req) => {
+    const u = await ctx.store.getUser(req.auth!.userId);
+    return { enabled: Boolean(u?.mfa?.enabledAt), recoveryCodesLeft: u?.mfa?.enabledAt ? u.mfa.recoveryCodesLeft : 0 };
+  });
+
+  /** Enrolment step 1 (password re-check): new secret + otpauth URI. / بدء التفعيل. */
+  app.post("/mfa/setup", { preHandler: authed, config: { rateLimit: { max: 5, timeWindow: "1 minute" } } }, async (req, reply) => {
+    const { password } = z.object({ password: z.string().max(256) }).parse(req.body);
+    const u = await ctx.store.getUser(req.auth!.userId);
+    if (!u || !(await verifyPassword(password, u.passwordHash))) return reply.status(401).send({ error: "INVALID_CREDENTIALS" });
+    if (u.mfa?.enabledAt) return reply.status(409).send({ error: "MFA_ALREADY_ENABLED" });
+    const secret = generateTotpSecret();
+    await ctx.store.setTotpSecret(u.id, encryptSecret(secret, ctx.secretsKey));
+    return { secret, otpauthUri: otpauthUri(secret, u.email) };
+  });
+
+  /** Enrolment step 2: confirm a code, receive recovery codes once. / تأكيد التفعيل واستلام رموز الاسترداد. */
+  app.post("/mfa/enable", { preHandler: authed, config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (req, reply) => {
+    const { code } = z.object({ code: z.string().regex(/^\d{6}$/) }).parse(req.body);
+    const a = req.auth!;
+    const u = await ctx.store.getUser(a.userId);
+    if (!u?.mfa?.secretEnc) return reply.status(409).send({ error: "MFA_SETUP_REQUIRED" });
+    if (u.mfa.enabledAt) return reply.status(409).send({ error: "MFA_ALREADY_ENABLED" });
+    if (!(await checkTotp(u.id, u.mfa.secretEnc, u.mfa.lastStep, code))) return reply.status(400).send({ error: "MFA_CODE_INVALID" });
+    const recoveryCodes = generateRecoveryCodes();
+    await ctx.store.enableTotp(u.id, recoveryCodes.map(hashRecoveryCode), ctx.now());
+    await ctx.store.appendAudit(a.tenantId, { actorUserId: u.id, action: "auth.mfa_enabled", entity: "user", entityId: u.id, ip: req.ip });
+    return { enabled: true, recoveryCodes };
+  });
+
+  /** Turn 2FA off: needs the password AND a current code (or a recovery code). / إيقاف التحقق الثنائي. */
+  app.post("/mfa/disable", { preHandler: authed, config: { rateLimit: { max: 5, timeWindow: "1 minute" } } }, async (req, reply) => {
+    const body = z.object({ password: z.string().max(256), code: z.string().regex(/^\d{6}$/).optional(), recoveryCode: z.string().min(8).max(20).optional() }).parse(req.body);
+    const a = req.auth!;
+    const u = await ctx.store.getUser(a.userId);
+    if (!u?.mfa?.enabledAt || !u.mfa.secretEnc) return reply.status(409).send({ error: "MFA_NOT_ENABLED" });
+    if (!(await verifyPassword(body.password, u.passwordHash))) return reply.status(401).send({ error: "INVALID_CREDENTIALS" });
+    const ok = body.code
+      ? await checkTotp(u.id, u.mfa.secretEnc, u.mfa.lastStep, body.code)
+      : body.recoveryCode ? await ctx.store.consumeRecoveryCode(u.id, hashRecoveryCode(body.recoveryCode)) : false;
+    if (!ok) return reply.status(400).send({ error: "MFA_CODE_INVALID" });
+    await ctx.store.disableTotp(u.id);
+    await ctx.store.appendAudit(a.tenantId, { actorUserId: u.id, action: "auth.mfa_disabled", entity: "user", entityId: u.id, ip: req.ip });
+    return { enabled: false };
+  });
+
+  /** Replace all recovery codes (needs a current code). / إعادة توليد رموز الاسترداد. */
+  app.post("/mfa/recovery-codes", { preHandler: authed, config: { rateLimit: { max: 5, timeWindow: "1 minute" } } }, async (req, reply) => {
+    const { code } = z.object({ code: z.string().regex(/^\d{6}$/) }).parse(req.body);
+    const a = req.auth!;
+    const u = await ctx.store.getUser(a.userId);
+    if (!u?.mfa?.enabledAt || !u.mfa.secretEnc) return reply.status(409).send({ error: "MFA_NOT_ENABLED" });
+    if (!(await checkTotp(u.id, u.mfa.secretEnc, u.mfa.lastStep, code))) return reply.status(400).send({ error: "MFA_CODE_INVALID" });
+    const recoveryCodes = generateRecoveryCodes();
+    await ctx.store.enableTotp(u.id, recoveryCodes.map(hashRecoveryCode), u.mfa.enabledAt);
+    await ctx.store.appendAudit(a.tenantId, { actorUserId: u.id, action: "auth.mfa_recovery_regenerated", entity: "user", entityId: u.id, ip: req.ip });
+    return { recoveryCodes };
   });
 
   app.post("/refresh", { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (req, reply) => {
@@ -106,6 +212,6 @@ export const authRoutes = (ctx: AppContext): FastifyPluginAsync => async (app) =
   app.get("/me", { preHandler: ctx.requires("invoice:read") }, async (req) => {
     const a = req.auth!;
     const [user, tenant, subscription] = await Promise.all([ctx.store.getUser(a.userId), ctx.store.getTenant(a.tenantId), ctx.store.getSubscription(a.tenantId)]);
-    return { user: user && { id: user.id, email: user.email, fullName: user.fullName }, role: a.role, tenant, subscription };
+    return { user: user && { id: user.id, email: user.email, fullName: user.fullName, mfaEnabled: Boolean(user.mfa?.enabledAt) }, role: a.role, tenant, subscription };
   });
 };

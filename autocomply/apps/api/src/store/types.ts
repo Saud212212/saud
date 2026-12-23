@@ -29,6 +29,15 @@ export interface UserRecord {
   email: string;
   passwordHash: string;
   fullName: string;
+  /** Two-factor state. secretEnc is set during enrolment; enabledAt once confirmed. */
+  mfa?: UserMfa | undefined;
+}
+
+export interface UserMfa {
+  secretEnc: string | null;
+  enabledAt: Date | null;
+  lastStep: number | null;
+  recoveryCodesLeft: number;
 }
 
 export interface SessionRecord {
@@ -156,6 +165,15 @@ export interface Store {
   createTenantWithOwner(input: SignupInput): Promise<{ tenantId: string; userId: string }>;
   findUserByEmail(email: string): Promise<UserRecord | null>;
   getUser(userId: string): Promise<UserRecord | null>;
+  // ---- two-factor authentication (users are global, so system scope) / التحقق الثنائي ----
+  /** Start (or restart) enrolment with a new pending secret; null clears it. */
+  setTotpSecret(userId: string, secretEnc: string | null): Promise<void>;
+  enableTotp(userId: string, recoveryCodeHashes: string[], at: Date): Promise<void>;
+  disableTotp(userId: string): Promise<void>;
+  /** Atomically record `step` only if it is newer than the last accepted one. / منع إعادة الاستخدام. */
+  claimTotpStep(userId: string, step: number): Promise<boolean>;
+  /** Atomically remove a recovery code hash; false if it was not there. */
+  consumeRecoveryCode(userId: string, hash: string): Promise<boolean>;
   listMemberships(userId: string): Promise<{ tenantId: string; role: Role; tenantName: string }[]>;
   createSession(s: { userId: string; tenantId: string; tokenHash: string; expiresAt: Date; userAgent: string | null; ip: string | null }): Promise<void>;
   findSession(tokenHash: string): Promise<SessionRecord | null>;

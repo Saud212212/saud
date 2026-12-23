@@ -1,7 +1,7 @@
 import { withTenant, Prisma, type PrismaClient, type TenantTx } from "@autocomply/db";
 import type {
   AuditEntry, ChainContext, DashboardStats, EgsRecord, InvoiceRecord, InvoiceStatus, NewInvoiceData, PaymentInput,
-  SignupInput, Store, SubscriptionRecord,
+  SignupInput, Store, UserRecord, SubscriptionRecord,
 } from "./types.js";
 
 /**
@@ -20,6 +20,11 @@ const toInvoice = (r: InvoiceRow): InvoiceRecord => ({
 
 const toEgs = (e: { id: string; name: string; environment: EgsRecord["environment"]; status: EgsRecord["status"]; certificate: string | null; privateKeyEnc: string | null; csidSecretEnc: string | null }): EgsRecord => ({
   id: e.id, name: e.name, environment: e.environment, status: e.status, certificate: e.certificate, privateKeyEnc: e.privateKeyEnc, csidSecretEnc: e.csidSecretEnc,
+});
+
+const toUser = (u: Prisma.UserGetPayload<object>): UserRecord => ({
+  id: u.id, email: u.email, passwordHash: u.passwordHash, fullName: u.fullName,
+  mfa: { secretEnc: u.totpSecretEnc, enabledAt: u.totpEnabledAt, lastStep: u.totpLastStep, recoveryCodesLeft: u.recoveryCodeHashes.length },
 });
 
 const withCustomer = { customer: { select: { registrationName: true } } } as const;
@@ -46,8 +51,25 @@ export class PrismaStore implements Store {
       throw e;
     }
   }
-  findUserByEmail(email: string) { return this.system.user.findUnique({ where: { email } }); }
-  getUser(id: string) { return this.system.user.findUnique({ where: { id } }); }
+  async findUserByEmail(email: string) { const u = await this.system.user.findUnique({ where: { email } }); return u ? toUser(u) : null; }
+  async getUser(id: string) { const u = await this.system.user.findUnique({ where: { id } }); return u ? toUser(u) : null; }
+  async setTotpSecret(userId: string, secretEnc: string | null) {
+    await this.system.user.update({ where: { id: userId }, data: { totpSecretEnc: secretEnc, totpEnabledAt: null, totpLastStep: null, recoveryCodeHashes: [] } });
+  }
+  async enableTotp(userId: string, hashes: string[], at: Date) {
+    await this.system.user.update({ where: { id: userId }, data: { totpEnabledAt: at, recoveryCodeHashes: hashes } });
+  }
+  async disableTotp(userId: string) {
+    await this.system.user.update({ where: { id: userId }, data: { totpSecretEnc: null, totpEnabledAt: null, totpLastStep: null, recoveryCodeHashes: [] } });
+  }
+  async claimTotpStep(userId: string, step: number) {
+    const n = await this.system.$executeRaw`UPDATE users SET "totpLastStep" = ${step} WHERE id = ${userId}::uuid AND ("totpLastStep" IS NULL OR "totpLastStep" < ${step})`;
+    return n === 1;
+  }
+  async consumeRecoveryCode(userId: string, hash: string) {
+    const n = await this.system.$executeRaw`UPDATE users SET "recoveryCodeHashes" = array_remove("recoveryCodeHashes", ${hash}) WHERE id = ${userId}::uuid AND ${hash} = ANY("recoveryCodeHashes")`;
+    return n === 1;
+  }
   async listMemberships(userId: string) {
     const rows = await this.system.membership.findMany({ where: { userId }, include: { tenant: { select: { legalNameAr: true } } } });
     return rows.map((m) => ({ tenantId: m.tenantId, role: m.role, tenantName: m.tenant.legalNameAr }));

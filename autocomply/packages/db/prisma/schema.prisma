@@ -148,6 +148,13 @@ model User {
   fullName     String
   locale       String    @default("ar")
   lastLoginAt  DateTime?
+  /// TOTP two-factor auth: AES-GCM encrypted base32 secret (pending until totpEnabledAt is set).
+  totpSecretEnc      String?
+  totpEnabledAt      DateTime?
+  /// Last accepted TOTP step; codes at or before it are refused (no replay). / منع إعادة الاستخدام.
+  totpLastStep       Int?
+  /// SHA-256 hashes of unused recovery codes. / رموز الاسترداد غير المستخدمة (مجزأة).
+  recoveryCodeHashes String[]  @default([])
   createdAt    DateTime  @default(now())
 
   memberships Membership[]

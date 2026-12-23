@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { describe, expect, it } from "vitest";
+import { totpCode } from "@autocomply/auth";
 import { readQr, sha256Base64, stripForHash } from "@autocomply/zatca";
 import type { ModulesStore } from "../src/store/modules-types.js";
 import type { Store } from "../src/store/types.js";
@@ -70,6 +71,49 @@ export function apiSuite(name: string, makeStores: () => { store: Store; modules
       expect(res.statusCode).toBe(409);
       expect(res.json().error).toBe("EGS_NOT_ACTIVE");
       expect(submitter.calls).toHaveLength(0);
+    });
+
+    it("enrols TOTP two-factor auth and requires it at login, with one-time recovery codes", async () => {
+      let t = new Date("2026-12-24T09:00:00Z");
+      const { app } = await setup(() => t);
+      const s = await signup(app);
+      const login = () => app.inject({ method: "POST", url: "/v1/auth/login", payload: { email: s.body.email, password: s.body.password } });
+      const tick = () => { t = new Date(t.getTime() + 30_000); };
+
+      expect((await app.inject({ method: "POST", url: "/v1/auth/mfa/setup", headers: auth(s.accessToken), payload: { password: "wrong-password-123" } })).statusCode).toBe(401);
+      const setupRes = (await app.inject({ method: "POST", url: "/v1/auth/mfa/setup", headers: auth(s.accessToken), payload: { password: s.body.password } })).json();
+      expect(setupRes.otpauthUri).toContain(`secret=${setupRes.secret}`);
+      expect((await app.inject({ method: "POST", url: "/v1/auth/mfa/enable", headers: auth(s.accessToken), payload: { code: "000000" } })).statusCode).toBe(400);
+      const enabled = (await app.inject({ method: "POST", url: "/v1/auth/mfa/enable", headers: auth(s.accessToken), payload: { code: totpCode(setupRes.secret, t) } })).json();
+      expect(enabled.recoveryCodes).toHaveLength(10);
+      expect((await app.inject({ method: "GET", url: "/v1/auth/me", headers: auth(s.accessToken) })).json().user.mfaEnabled).toBe(true);
+
+      // Password alone no longer yields tokens.
+      tick();
+      const step1 = (await login()).json();
+      expect(step1).toMatchObject({ mfaRequired: true });
+      expect(step1.accessToken).toBeUndefined();
+      // The MFA token is not an access token.
+      expect((await app.inject({ method: "GET", url: "/v1/invoices", headers: auth(step1.mfaToken) })).statusCode).toBe(401);
+      const verify = (payload: Record<string, unknown>) => app.inject({ method: "POST", url: "/v1/auth/mfa/verify", payload: { mfaToken: step1.mfaToken, ...payload } });
+      expect((await verify({ code: "123456" })).statusCode).toBe(401);
+      const code = totpCode(setupRes.secret, t);
+      const ok = await verify({ code });
+      expect(ok.statusCode).toBe(200);
+      expect(ok.json().accessToken).toBeTruthy();
+      expect((await verify({ code })).statusCode).toBe(401); // replay refused
+
+      // Recovery code: works once.
+      const rc = enabled.recoveryCodes[0] as string;
+      expect((await verify({ recoveryCode: rc.toLowerCase() })).statusCode).toBe(200);
+      expect((await verify({ recoveryCode: rc })).statusCode).toBe(401);
+      expect((await app.inject({ method: "GET", url: "/v1/auth/mfa", headers: auth(s.accessToken) })).json()).toEqual({ enabled: true, recoveryCodesLeft: 9 });
+
+      // Disable needs password + a fresh code.
+      tick();
+      const dis = await app.inject({ method: "POST", url: "/v1/auth/mfa/disable", headers: auth(s.accessToken), payload: { password: s.body.password, code: totpCode(setupRes.secret, t) } });
+      expect(dis.json()).toEqual({ enabled: false });
+      expect((await login()).json().accessToken).toBeTruthy();
     });
 
     it("refuses to issue before ZATCA onboarding", async () => {
