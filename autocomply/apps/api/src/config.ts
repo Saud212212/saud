@@ -34,6 +34,8 @@ const schema = z.object({
   LLM_API_KEY: z.string().min(1).optional(),
   LLM_BASE_URL: z.string().url().default("https://api.openai.com/v1"),
   LLM_MODEL: z.string().min(1).default("gpt-4o"),
+  /** Operations team token for /v1/ops (consulting and course scheduling). / رمز فريق التشغيل. */
+  OPS_API_TOKEN: z.string().min(32).optional(),
   /** Invoice archive: S3 bucket with Object Lock (production) or a local directory. / أرشيف الفواتير. */
   ARCHIVE_BUCKET: z.string().min(3).optional(),
   ARCHIVE_REGION: z.string().min(3).optional(),
@@ -79,7 +81,8 @@ export function invoiceArchive(c: Config): InvoiceArchive | undefined {
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
-  const parsed = schema.safeParse(env);
+  // An empty value (KEY= in a .env file) means "not set". / القيمة الفارغة تعني غير مضبوط.
+  const parsed = schema.safeParse(Object.fromEntries(Object.entries(env).filter(([, v]) => v !== "")));
   if (!parsed.success) {
     const fields = parsed.error.issues.map((i) => i.path.join(".")).join(", ");
     throw new Error(`Invalid configuration: ${fields}`);

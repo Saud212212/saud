@@ -12,6 +12,7 @@ const NAV = [
   { href: "/licenses", label: "التراخيص والإقامات", icon: "▣" },
   { href: "/banking", label: "البنوك والتدفق النقدي", icon: "⇄" },
   { href: "/assistant", label: "المساعد الذكي", icon: "✦" },
+  { href: "/addons", label: "الخدمات الإضافية", icon: "＋" },
   { href: "/settings", label: "الإعدادات", icon: "⚙" },
 ] as const;
 

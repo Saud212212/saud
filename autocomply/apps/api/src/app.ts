@@ -16,6 +16,7 @@ import { toolRoutes } from "./routes/tools.js";
 import { aiRoutes } from "./routes/ai.js";
 import { API_KEY_PREFIX, apiKeyRoutes, hashApiKey } from "./routes/api-keys.js";
 import { storeRoutes } from "./routes/stores.js";
+import { addonRoutes, opsRoutes } from "./routes/addons.js";
 import { buildOpenApi } from "./openapi.js";
 import { bankingRoutes } from "./routes/banking.js";
 import { complianceRoutes } from "./routes/compliance.js";
@@ -57,6 +58,8 @@ export interface AppDeps {
   publicAppUrl: string;
   /** Public base URL of this API (shown in webhook URLs). / العنوان العام للواجهة البرمجية. */
   publicApiUrl?: string;
+  /** Bearer token for the operations team endpoints (/v1/ops); unset disables them. / رمز فريق التشغيل. */
+  opsApiToken?: string;
   clock?: () => Date;
   logger?: boolean;
 }
@@ -186,6 +189,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(complianceRoutes(ctx), { prefix: "/v1/compliance" });
   await app.register(apiKeyRoutes(ctx), { prefix: "/v1/api-keys" });
   await app.register(storeRoutes(ctx), { prefix: "/v1/integrations/stores" });
+  await app.register(addonRoutes(ctx), { prefix: "/v1/addons" });
+  await app.register(opsRoutes(ctx), { prefix: "/v1/ops" });
   return app;
 }
 

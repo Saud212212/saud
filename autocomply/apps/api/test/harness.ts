@@ -16,6 +16,7 @@ export const SECRETS_KEY = randomBytes(32).toString("base64");
 export const WEBHOOK_SECRET = "webhook-secret-123456";
 export const TAP_SECRET = "sk_test_tap_secret";
 export const HYPERPAY_KEY = "a".repeat(64);
+export const OPS_TOKEN = "ops-token-for-tests-0123456789abcdef";
 
 export class FakeSubmitter implements ZatcaSubmitter {
   calls: { mode: string; uuid: string }[] = [];
@@ -39,7 +40,7 @@ export async function makeApp(store: Store, clock?: () => Date, modules?: Module
       new HyperPayProvider({ accessToken: "t", entityId: "e", brands: "VISA MASTER", webhookKeyHex: HYPERPAY_KEY, mode: "test", widgetPageUrl: "http://localhost:3000/pay/hyperpay" }),
     ],
     jwtSecret: JWT_SECRET, secretsKey: SECRETS_KEY,
-    corsOrigins: ["http://localhost:3000"], publicAppUrl: "http://localhost:3000", ...(clock ? { clock } : {}),
+    corsOrigins: ["http://localhost:3000"], publicAppUrl: "http://localhost:3000", opsApiToken: OPS_TOKEN, ...(clock ? { clock } : {}),
   });
   return { app, submitter, fetchMock };
 }

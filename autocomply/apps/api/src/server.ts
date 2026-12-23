@@ -40,6 +40,7 @@ const app = await buildApp({
   corsOrigins: config.CORS_ORIGINS.split(",").map((s) => s.trim()),
   publicAppUrl: config.PUBLIC_APP_URL,
   publicApiUrl: config.PUBLIC_API_URL,
+  ...(config.OPS_API_TOKEN ? { opsApiToken: config.OPS_API_TOKEN } : {}),
   logger: true,
 });
 

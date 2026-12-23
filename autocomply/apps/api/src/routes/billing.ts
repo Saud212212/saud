@@ -3,6 +3,7 @@ import { z } from "zod";
 import { PLAN_IDS, PLANS, priceWithVat, type PlanId } from "@autocomply/auth";
 import { platformFee, WebhookAuthError, type PaymentProvider } from "@autocomply/payments";
 import type { AppContext } from "../app.js";
+import { fulfilReport } from "./addons.js";
 
 const BILLING_PERIOD_MS = 30 * 86_400_000;
 
@@ -67,6 +68,18 @@ export const billingRoutes = (ctx: AppContext): FastifyPluginAsync => async (app
         method: event.method, receivedAt: event.occurredAt,
       });
       await ctx.store.appendAudit(tenantId, { actorUserId: null, action: "invoice.paid", entity: "invoice", entityId: inv.id, ip: req.ip, metadata: { amount: event.amount } });
+      return { ok: true };
+    }
+    if (kind === "addon") {
+      const order = await ctx.modules.getAddonOrder(tenantId, target);
+      // The paid amount must equal what was ordered. / المبلغ يجب أن يطابق الطلب.
+      if (!order || event.amount !== order.amount) return reply.status(202).send({ ignored: true, reason: "amount_mismatch" });
+      if (!(await ctx.modules.markAddonPaid(tenantId, order.id, event.providerPaymentId, ctx.now()))) return { duplicate: true };
+      await ctx.store.appendAudit(tenantId, { actorUserId: null, action: "addon.paid", entity: "addon_order", entityId: order.id, ip: req.ip, metadata: { sku: order.sku, amount: event.amount } });
+      if (order.product === "report") {
+        // Generated now; if it fails, the order stays PAID and is generated on first view.
+        await fulfilReport(ctx, { ...order, status: "PAID" }).catch((e: unknown) => req.log.error({ err: e, orderId: order.id }, "report generation failed"));
+      }
       return { ok: true };
     }
     return reply.status(202).send({ ignored: true });

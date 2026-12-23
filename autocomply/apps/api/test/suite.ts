@@ -13,7 +13,7 @@ import { jobHandlers } from "../src/jobs.js";
 import { readQr, sha256Base64, stripForHash } from "@autocomply/zatca";
 import type { ModulesStore } from "../src/store/modules-types.js";
 import type { Store } from "../src/store/types.js";
-import { HYPERPAY_KEY, makeApp, onboardTestEgs, signupBody, TAP_SECRET, WEBHOOK_SECRET } from "./harness.js";
+import { HYPERPAY_KEY, OPS_TOKEN, makeApp, onboardTestEgs, signupBody, TAP_SECRET, WEBHOOK_SECRET } from "./harness.js";
 
 type Ctx = Awaited<ReturnType<typeof makeApp>>;
 
@@ -334,6 +334,64 @@ export function apiSuite(name: string, makeStores: () => { store: Store; modules
       expect((await app.inject({ method: "GET", url: "/v1/integrations/stores", headers: auth(s.accessToken) })).json().items).toHaveLength(2);
       expect((await app.inject({ method: "DELETE", url: `/v1/integrations/stores/${zid.id}`, headers: auth(s.accessToken) })).statusCode).toBe(204);
       expect((await zidSend(zidOrder())).statusCode).toBe(404);
+    });
+
+    it("sells add-ons: the paid report is delivered once, consulting is scheduled by operations", async () => {
+      const { app, store, fetchMock } = await setup();
+      const s = await signup(app);
+      await onboardTestEgs(store, s.tenantId);
+      for (const price of ["100.00", "250.00"]) {
+        await app.inject({ method: "POST", url: "/v1/invoices", headers: auth(s.accessToken), payload: { profile: "simplified", lines: [{ name: "خدمة", quantity: 1, unitPrice: price }] } });
+      }
+      const catalog = (await app.inject({ method: "GET", url: "/v1/addons/catalog", headers: auth(s.accessToken) })).json();
+      expect(catalog.find((c: { sku: string }) => c.sku === "financial-report")).toMatchObject({ unitPrice: 9900, priceWithVat: 11385 });
+      expect(catalog.find((c: { sku: string }) => c.sku === "consulting-hour")).toMatchObject({ unitPrice: 50000 });
+
+      const today = new Date().toISOString().slice(0, 10);
+      const order = async (payload: Record<string, unknown>) => app.inject({ method: "POST", url: "/v1/addons/orders", headers: auth(s.accessToken), payload });
+      expect((await order({ sku: "financial-report", details: { from: "2020-01-01", to: today } })).json()).toEqual({ error: "REPORT_RANGE" });
+      expect((await order({ sku: "course-vat", quantity: 2, details: { attendees: ["أحمد"] } })).json()).toEqual({ error: "ATTENDEES_COUNT" });
+      expect((await order({ sku: "nope", details: {} })).statusCode).toBe(404);
+      const created = await order({ sku: "financial-report", details: { from: `${today.slice(0, 4)}-01-01`, to: today } });
+      expect(created.statusCode).toBe(201);
+      const { order: rep, url } = created.json();
+      expect(url).toContain("checkout");
+      expect(rep).toMatchObject({ status: "PENDING", amount: 11385, hasResult: false });
+
+      const pay = (reference: string, amount: number, id: string) => app.inject({
+        method: "POST", url: "/v1/webhooks/payments", headers: { "content-type": "application/json" },
+        payload: JSON.stringify({ secret_token: WEBHOOK_SECRET, data: { id, amount, status: "paid", metadata: { reference } } }),
+      });
+      expect((await pay(`addon:${s.tenantId}:${rep.id}`, 100, `a_low_${rep.id}`)).json()).toMatchObject({ reason: "amount_mismatch" });
+      expect((await pay(`addon:${s.tenantId}:${rep.id}`, 11385, `a_ok_${rep.id}`)).json()).toEqual({ ok: true });
+      expect((await pay(`addon:${s.tenantId}:${rep.id}`, 11385, `a_again_${rep.id}`)).json()).toEqual({ duplicate: true });
+      const delivered = (await app.inject({ method: "GET", url: `/v1/addons/orders/${rep.id}`, headers: auth(s.accessToken) })).json();
+      expect(delivered.status).toBe("FULFILLED");
+      expect(delivered.result.totals).toMatchObject({ invoices: 2, sales: 35000, vat: 5250 });
+      expect(delivered.result.topCustomers[0]).toMatchObject({ amount: 40250, sharePct: 100 });
+      expect(delivered.result.health.score).toBeTypeOf("number");
+
+      // Gateway down: the order is canceled, not left pending. / تعذّر الدفع يلغي الطلب.
+      fetchMock.mockRejectedValueOnce(new Error("gateway down"));
+      const down = await order({ sku: "course-hr", details: { attendees: ["سارة"] } });
+      expect(down.json()).toEqual({ error: "PAYMENT_GATEWAY_ERROR" });
+      const canceled = (await app.inject({ method: "GET", url: "/v1/addons/orders", headers: auth(s.accessToken) })).json().items.find((o: { sku: string }) => o.sku === "course-hr");
+      expect(canceled.status).toBe("CANCELED");
+
+      // Consulting: paid → operations schedules with a note the customer sees.
+      const c = (await order({ sku: "consulting-hour", quantity: 2, details: { topic: "إقرار الزكاة", preferredTimes: ["الأحد 10 صباحاً"] } })).json().order;
+      expect(c.amount).toBe(115000);
+      await pay(`addon:${s.tenantId}:${c.id}`, 115000, `c_${c.id}`);
+      expect((await app.inject({ method: "GET", url: "/v1/ops/addons?product=consulting", headers: { authorization: "Bearer wrong" } })).statusCode).toBe(401);
+      const ops = { authorization: `Bearer ${OPS_TOKEN}` };
+      const queue = (await app.inject({ method: "GET", url: "/v1/ops/addons?product=consulting", headers: ops })).json().items;
+      expect(queue.map((o: { id: string }) => o.id)).toContain(c.id);
+      const patched = await app.inject({ method: "PATCH", url: `/v1/ops/addons/${c.id}`, headers: ops, payload: { status: "SCHEDULED", opsNote: "الأحد 10:00 عبر Teams" } });
+      expect(patched.json()).toMatchObject({ status: "SCHEDULED", opsNote: "الأحد 10:00 عبر Teams" });
+      const mine = (await app.inject({ method: "GET", url: "/v1/addons/orders", headers: auth(s.accessToken) })).json().items;
+      expect(mine.find((o: { id: string }) => o.id === c.id)).toMatchObject({ status: "SCHEDULED", opsNote: "الأحد 10:00 عبر Teams" });
+      expect(mine.find((o: { id: string }) => o.id === rep.id)).toMatchObject({ hasResult: true });
+      expect(mine[0].result).toBeUndefined();
     });
 
     it("activates subscriptions only for the exact plan price", async () => {

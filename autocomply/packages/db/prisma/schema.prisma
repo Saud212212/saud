@@ -139,6 +139,7 @@ model Tenant {
   apiKeys      ApiKey[]
   storeConnections StoreConnection[]
   storeOrders      StoreOrder[]
+  addonOrders      AddonOrder[]
 
   @@map("tenants")
 }
@@ -603,4 +604,36 @@ model StoreOrder {
   @@unique([connectionId, externalOrderId])
   @@index([tenantId, createdAt])
   @@map("store_orders")
+}
+
+/// Add-on purchases: consulting hours, paid reports, courses. / مشتريات الخدمات الإضافية.
+model AddonOrder {
+  id                String    @id @default(uuid()) @db.Uuid
+  tenantId          String    @db.Uuid
+  userId            String?   @db.Uuid
+  product           String    @db.VarChar(16)
+  sku               String    @db.VarChar(40)
+  quantity          Int
+  unitPrice         BigInt
+  /// Charged amount, VAT included. / المبلغ شاملاً الضريبة.
+  amount            BigInt
+  /// PENDING | PAID | SCHEDULED | FULFILLED | CANCELED
+  status            String    @db.VarChar(16)
+  /// What the customer asked for (topic, preferred times, report period, attendee names).
+  details           Json
+  /// Delivered result (the frozen report). / النتيجة المسلّمة.
+  result            Json?
+  /// Operations note shown to the customer (session link and time, course dates). / ملاحظة فريق التشغيل.
+  opsNote           String?
+  providerPaymentId String?
+  paidAt            DateTime?
+  fulfilledAt       DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, createdAt])
+  @@index([status, product])
+  @@map("addon_orders")
 }

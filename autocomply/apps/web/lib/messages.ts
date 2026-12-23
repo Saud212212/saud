@@ -26,6 +26,11 @@ export const OK_AR: Record<string, string> = {
 export const ERROR_AR: Record<string, string> = {
   EXPORT_RANGE: "اختر فترة لا تزيد على سنة، وتاريخ البداية قبل النهاية.",
   EXPORT_TOO_LARGE: "الفترة تضم أكثر من 2000 فاتورة؛ اختر فترة أقصر.",
+  REPORT_RANGE: "اختر فترة لا تزيد على سنة ولا تتجاوز اليوم.",
+  ATTENDEES_COUNT: "عدد المشاركين لا يطابق الكمية.",
+  QUANTITY: "الكمية أكبر من المسموح.",
+  PAYMENT_GATEWAY_ERROR: "بوابة الدفع لا تستجيب الآن؛ لم يُخصم أي مبلغ. حاول بعد قليل.",
+  CHECKOUT_FAILED: "تعذّر فتح صفحة الدفع، حاول مرة أخرى.",
   SECRET_REQUIRED: "أدخل مفتاح توقيع الويب هوك من لوحة شركاء سلة.",
   VALIDATION: "يرجى مراجعة الحقول المدخلة.",
   ENTITLEMENT_FEATURE: "هذه الميزة غير متاحة في خطتك الحالية.",

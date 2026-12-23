@@ -3,7 +3,7 @@ import type { BandThresholds, SalesLine } from "@autocomply/compliance-core";
 import type { InvoiceForReview } from "@autocomply/ai";
 import {
   DEFAULT_SETTINGS, MAX_RETRIES, type BankTxData, type EmployeeData, type EmployeeRecord, type LicenseData, type ModulesStore,
-  type PayrollItemData, type PayrollRunRecord, type PurchaseData, type SettingsRecord, type WhtPaymentData, type StoreConnectionRecord, type StoreOrderRecord, type StoreOrderStatus,
+  type PayrollItemData, type PayrollRunRecord, type PurchaseData, type SettingsRecord, type WhtPaymentData, type AddonOrderRecord, type AddonStatus, type StoreConnectionRecord, type StoreOrderRecord, type StoreOrderStatus,
 } from "./modules-types.js";
 import type { EgsRecord, InvoiceStatus } from "./types.js";
 
@@ -39,6 +39,12 @@ const toRun = (r: RunRow): PayrollRunRecord => ({
   items: r.items.map((i) => ({ employeeId: i.employeeId, fullName: i.fullName, idNumber: i.idNumber, iban: i.iban, basic: Number(i.basic), housing: Number(i.housing), otherAllowances: Number(i.otherAllowances), deductions: Number(i.deductions), net: Number(i.net) })),
 });
 
+type AddonRow = { id: string; tenantId: string; userId: string | null; product: string; sku: string; quantity: number; unitPrice: bigint; amount: bigint; status: string; details: Prisma.JsonValue; result: Prisma.JsonValue; opsNote: string | null; paidAt: Date | null; fulfilledAt: Date | null; createdAt: Date };
+const toAddon = (o: AddonRow): AddonOrderRecord => ({
+  id: o.id, tenantId: o.tenantId, userId: o.userId, product: o.product, sku: o.sku, quantity: o.quantity, unitPrice: Number(o.unitPrice), amount: Number(o.amount),
+  status: o.status as AddonStatus, details: (o.details ?? {}) as Record<string, unknown>, result: o.result, opsNote: o.opsNote, paidAt: o.paidAt, fulfilledAt: o.fulfilledAt, createdAt: o.createdAt,
+});
+
 const toConn = (c: { id: string; platform: string; name: string; externalStoreId: string | null; lastEventAt: Date | null; createdAt: Date }): StoreConnectionRecord => ({
   id: c.id, platform: c.platform === "zid" ? "zid" : "salla", name: c.name, externalStoreId: c.externalStoreId, lastEventAt: c.lastEventAt, createdAt: c.createdAt,
 });
@@ -49,6 +55,36 @@ const toOrder = (o: { id: string; connectionId: string; externalOrderId: string;
 export class PrismaModulesStore implements ModulesStore {
   constructor(private readonly system: PrismaClient, private readonly app: PrismaClient) {}
   private t<T>(tenantId: string, fn: (tx: TenantTx) => Promise<T>) { return withTenant(this.app, tenantId, fn); }
+
+  async createAddonOrder(tenantId: string, o: { userId: string | null; product: string; sku: string; quantity: number; unitPrice: number; amount: number; details: Record<string, unknown> }) {
+    return this.t(tenantId, async (tx) => toAddon(await tx.addonOrder.create({
+      data: { tenantId, userId: o.userId, product: o.product, sku: o.sku, quantity: o.quantity, unitPrice: BigInt(o.unitPrice), amount: BigInt(o.amount), status: "PENDING", details: o.details as Prisma.InputJsonValue },
+    })));
+  }
+  async getAddonOrder(tenantId: string, id: string) {
+    const o = await this.t(tenantId, (tx) => tx.addonOrder.findFirst({ where: { id, tenantId } }));
+    return o ? toAddon(o) : null;
+  }
+  async listAddonOrders(tenantId: string) {
+    return this.t(tenantId, async (tx) => (await tx.addonOrder.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" }, take: 200 })).map(toAddon));
+  }
+  async markAddonPaid(tenantId: string, id: string, providerPaymentId: string, at: Date) {
+    const r = await this.t(tenantId, (tx) => tx.addonOrder.updateMany({ where: { id, tenantId, status: "PENDING" }, data: { status: "PAID", paidAt: at, providerPaymentId } }));
+    return r.count === 1;
+  }
+  async updateAddonOrder(tenantId: string, id: string, patch: { status?: AddonStatus; result?: unknown; fulfilledAt?: Date }) {
+    await this.t(tenantId, (tx) => tx.addonOrder.updateMany({
+      where: { id, tenantId },
+      data: { ...(patch.status ? { status: patch.status } : {}), ...(patch.result !== undefined ? { result: patch.result as Prisma.InputJsonValue } : {}), ...(patch.fulfilledAt ? { fulfilledAt: patch.fulfilledAt } : {}) },
+    }));
+  }
+  async listAddonOrdersForOps(product: string, statuses: AddonStatus[]) {
+    return (await this.system.addonOrder.findMany({ where: { product, status: { in: statuses } }, orderBy: { createdAt: "asc" }, take: 500 })).map(toAddon);
+  }
+  async opsUpdateAddonOrder(id: string, patch: { status: AddonStatus; opsNote: string | null; fulfilledAt?: Date }) {
+    const o = await this.system.addonOrder.update({ where: { id }, data: patch }).catch(() => null);
+    return o ? toAddon(o) : null;
+  }
 
   async listUnarchivedInvoices(limit: number) {
     return this.system.invoice.findMany({

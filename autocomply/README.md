@@ -19,6 +19,11 @@ the product spec, a web dashboard (Arabic, RTL), a mobile app (Expo) and a backg
 Cross-module: unified alerts, daily alert digest to a tenant webhook (SSRF-checked), plan gating
 (Basic / Professional / Enterprise), RBAC (Owner/Admin/Accountant/HR/Viewer), append-only audit log.
 
+### Add-ons / الخدمات الإضافية
+- `GET /v1/addons/catalog`, `POST /v1/addons/orders` → payment page (reference `addon:<tenant>:<order>`). The webhook checks the paid amount against the order.
+- Financial report (99 SAR + VAT): generated at payment and stored as bought; shown at `/addons/<id>` and printable to PDF.
+- Consulting (500 SAR/hour) and courses (1,999 SAR per attendee): the operations team lists paid orders and schedules them through `/v1/ops/addons` with `Authorization: Bearer $OPS_API_TOKEN`; the note it sets (time, meeting link) is shown to the customer.
+
 ## Layout
 
 | Path | What it is |

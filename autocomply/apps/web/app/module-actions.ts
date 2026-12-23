@@ -254,3 +254,31 @@ export async function connectStoreAction(_: StoreState, f: FormData): Promise<St
 export async function disconnectStoreAction(f: FormData) {
   await run("/settings/integrations", "STORE_DISCONNECTED", () => api(`/v1/integrations/stores/${s(f, "id")}`, { method: "DELETE", returnTo: "/settings/integrations" }));
 }
+
+// ---- Add-ons / الخدمات الإضافية ----
+/** Create the order, then send the browser to the payment page. / إنشاء الطلب ثم التحويل للدفع. */
+export async function orderAddonAction(f: FormData) {
+  const sku = s(f, "sku");
+  const product = s(f, "product");
+  let quantity = Math.max(1, Number(s(f, "quantity")) || 1);
+  let details: Record<string, unknown>;
+  if (product === "consulting") {
+    details = { topic: s(f, "topic"), preferredTimes: ["time1", "time2", "time3"].map((k) => s(f, k)).filter(Boolean), ...(s(f, "phone") ? { phone: s(f, "phone") } : {}) };
+  } else if (product === "course") {
+    const attendees = s(f, "attendees").split(/\r?\n/).map((a) => a.trim()).filter(Boolean);
+    quantity = Math.max(1, attendees.length);
+    details = { attendees };
+  } else {
+    details = { from: s(f, "from"), to: s(f, "to") };
+  }
+  let url: string | null = null;
+  let err: string | null = null;
+  try {
+    url = (await api<{ url: string }>("/v1/addons/orders", { method: "POST", returnTo: "/addons", body: { sku, quantity, details } })).url;
+  } catch (e) {
+    if (e && typeof e === "object" && "digest" in e) throw e;
+    err = code(e);
+  }
+  if (err || !url) redirect(`/addons?error=${encodeURIComponent(err ?? "CHECKOUT_FAILED")}`);
+  redirect(url);
+}

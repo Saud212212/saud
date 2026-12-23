@@ -148,6 +148,11 @@ export type StoreOrderStatus = "PROCESSING" | "ISSUED" | "WAITING" | "REVIEW" | 
 export interface StoreConnectionRecord { id: string; platform: "salla" | "zid"; name: string; externalStoreId: string | null; lastEventAt: Date | null; createdAt: Date }
 export interface StoreOrderRecord { id: string; connectionId: string; externalOrderId: string; orderNumber: string | null; status: StoreOrderStatus; reason: string | null; invoiceId: string | null; updatedAt: Date }
 
+export type AddonStatus = "PENDING" | "PAID" | "SCHEDULED" | "FULFILLED" | "CANCELED";
+export interface AddonOrderRecord {
+  id: string; tenantId: string; userId: string | null; product: string; sku: string; quantity: number; unitPrice: number; amount: number;
+  status: AddonStatus; details: Record<string, unknown>; result: unknown; opsNote: string | null; paidAt: Date | null; fulfilledAt: Date | null; createdAt: Date;
+}
 export interface ArchiveCandidate { id: string; tenantId: string; number: string; uuid: string; issuedAt: Date; xml: string }
 export interface ExportInvoice {
   number: string; uuid: string; issuedAt: Date; profile: string; kind: string; status: string; customerName: string | null;
@@ -157,6 +162,18 @@ export interface ExportInvoice {
 export interface ApiKeyRecord { id: string; name: string; prefix: string; lastUsedAt: Date | null; revokedAt: Date | null; createdAt: Date }
 
 export interface ModulesStore {
+  // ---- add-ons / الخدمات الإضافية ----
+  createAddonOrder(tenantId: string, o: { userId: string | null; product: string; sku: string; quantity: number; unitPrice: number; amount: number; details: Record<string, unknown> }): Promise<AddonOrderRecord>;
+  getAddonOrder(tenantId: string, id: string): Promise<AddonOrderRecord | null>;
+  listAddonOrders(tenantId: string): Promise<AddonOrderRecord[]>;
+  /** PENDING → PAID once; false if it was not pending (duplicate or replayed webhook). / مرة واحدة فقط. */
+  markAddonPaid(tenantId: string, id: string, providerPaymentId: string, at: Date): Promise<boolean>;
+  /** Tenant-scoped status/result change (report delivery). */
+  updateAddonOrder(tenantId: string, id: string, patch: { status?: AddonStatus; result?: unknown; fulfilledAt?: Date }): Promise<void>;
+  /** System scope (operations team): orders by product and status, oldest first. */
+  listAddonOrdersForOps(product: string, statuses: AddonStatus[]): Promise<AddonOrderRecord[]>;
+  opsUpdateAddonOrder(id: string, patch: { status: AddonStatus; opsNote: string | null; fulfilledAt?: Date }): Promise<AddonOrderRecord | null>;
+
   // ---- invoice archive & export / الأرشفة والتصدير ----
   /** System scope: cleared/reported invoices not yet in the write-once archive, oldest first. */
   listUnarchivedInvoices(limit: number): Promise<ArchiveCandidate[]>;

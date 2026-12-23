@@ -3,7 +3,7 @@ import type { SalesLine } from "@autocomply/compliance-core";
 import type { InvoiceForReview } from "@autocomply/ai";
 import { strip, type MemoryStore } from "./memory.js";
 import {
-  DEFAULT_SETTINGS, MAX_RETRIES, retryBackoffMs, type ApiKeyRecord, type StoreConnectionRecord, type StoreOrderRecord, type StoreOrderStatus, type BankTxData, type BankTxRecord, type EmployeeData, type EmployeeRecord,
+  DEFAULT_SETTINGS, MAX_RETRIES, retryBackoffMs, type AddonOrderRecord, type AddonStatus, type ApiKeyRecord, type StoreConnectionRecord, type StoreOrderRecord, type StoreOrderStatus, type BankTxData, type BankTxRecord, type EmployeeData, type EmployeeRecord,
   type LicenseData, type LicenseRecord, type ModulesStore, type PayrollItemData, type PayrollRunRecord, type PurchaseData,
   type PurchaseRecord, type SettingsRecord, type SubmissionRecord, type WhtPaymentData, type WhtPaymentRecord,
 } from "./modules-types.js";
@@ -25,6 +25,7 @@ export class MemoryModulesStore implements ModulesStore {
   bank = new Map<string, Owned<BankTxRecord>>();
   complianceIds = new Map<string, string>();
   apiKeys = new Map<string, Owned<ApiKeyRecord> & { keyHash: string }>();
+  addonOrders = new Map<string, AddonOrderRecord>();
   archived = new Map<string, { key: string; at: Date }>();
   storeConns = new Map<string, StoreConnectionRecord & { tenantId: string; secretEnc: string }>();
   storeOrders = new Map<string, StoreOrderRecord & { tenantId: string }>();
@@ -37,6 +38,37 @@ export class MemoryModulesStore implements ModulesStore {
   private static clean<T extends { tenantId: string }>(v: T): Omit<T, "tenantId"> {
     const { tenantId: _t, ...rest } = v;
     return rest;
+  }
+
+  async createAddonOrder(t: string, o: { userId: string | null; product: string; sku: string; quantity: number; unitPrice: number; amount: number; details: Record<string, unknown> }) {
+    const rec: AddonOrderRecord = { id: randomUUID(), tenantId: t, ...o, status: "PENDING", result: null, opsNote: null, paidAt: null, fulfilledAt: null, createdAt: new Date() };
+    this.addonOrders.set(rec.id, rec);
+    return { ...rec };
+  }
+  async getAddonOrder(t: string, id: string) { const o = this.addonOrders.get(id); return o && o.tenantId === t ? { ...o } : null; }
+  async listAddonOrders(t: string) {
+    return [...this.addonOrders.values()].filter((o) => o.tenantId === t).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()).map((o) => ({ ...o }));
+  }
+  async markAddonPaid(t: string, id: string, _providerPaymentId: string, at: Date) {
+    const o = this.addonOrders.get(id);
+    if (!o || o.tenantId !== t || o.status !== "PENDING") return false;
+    o.status = "PAID";
+    o.paidAt = at;
+    return true;
+  }
+  async updateAddonOrder(t: string, id: string, patch: { status?: AddonStatus; result?: unknown; fulfilledAt?: Date }) {
+    const o = this.addonOrders.get(id);
+    if (o && o.tenantId === t) Object.assign(o, patch);
+  }
+  async listAddonOrdersForOps(product: string, statuses: AddonStatus[]) {
+    return [...this.addonOrders.values()].filter((o) => o.product === product && statuses.includes(o.status))
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime()).map((o) => ({ ...o }));
+  }
+  async opsUpdateAddonOrder(id: string, patch: { status: AddonStatus; opsNote: string | null; fulfilledAt?: Date }) {
+    const o = this.addonOrders.get(id);
+    if (!o) return null;
+    Object.assign(o, patch);
+    return { ...o };
   }
 
   async listUnarchivedInvoices(limit: number) {
