@@ -19,6 +19,8 @@ ENV NODE_ENV=production PNPM_HOME=/pnpm PATH=/pnpm:$PATH NEXT_TELEMETRY_DISABLED
 RUN corepack enable && corepack prepare pnpm@10.28.0 --activate && chmod -R a+rX /opt/corepack
 # Amazon RDS certificate authorities, so database TLS can be verified (sslmode=verify-full).
 # Kubernetes sets NODE_EXTRA_CA_CERTS to this file. / شهادات RDS للتحقق من اتصال قاعدة البيانات.
+# ADD would create missing parent folders without the execute bit; make them readable first.
+RUN mkdir -p -m 755 /etc/ssl/certs
 ADD --chmod=644 https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem /etc/ssl/certs/rds-global-bundle.pem
 # Local invoice archive mount point (docker compose); owned by the app user. / مجلد الأرشيف المحلي.
 RUN mkdir -p /archive && chown node:node /archive
